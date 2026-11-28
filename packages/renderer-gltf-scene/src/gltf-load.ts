@@ -11,12 +11,18 @@
 
 import * as THREE from "three";
 import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
+import type { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
+import type { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 
 export type LoadedGltf = GLTF;
 
 export type LoadOptions = {
   /** Attach the meshopt decoder (file uses EXT_meshopt_compression). */
   meshopt?: boolean;
+  /** KTX2/Basis textures (KHR_texture_basisu), from decoders.ts. */
+  ktx2?: KTX2Loader | null;
+  /** Draco geometry (KHR_draco_mesh_compression), from decoders.ts. */
+  draco?: DRACOLoader | null;
   /** Called with each sub-resource (texture) the loader failed to fetch. */
   onResourceError?: (url: string) => void;
 };
@@ -61,6 +67,8 @@ export async function loadGltf(bytes: ArrayBuffer, opts: LoadOptions = {}): Prom
   }
   const loader = new GLTFLoader(manager);
   const meshoptReady = opts.meshopt === true ? await attachMeshopt(loader) : false;
+  if (opts.ktx2) loader.setKTX2Loader(opts.ktx2);
+  if (opts.draco) loader.setDRACOLoader(opts.draco);
   const gltf = await loader.parseAsync(bytes, "");
   return { gltf, meshoptReady };
 }

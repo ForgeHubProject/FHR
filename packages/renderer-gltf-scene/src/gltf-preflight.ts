@@ -4,10 +4,12 @@
 // Why look before we load: GLTFLoader's failure modes are asymmetric. A missing
 // external `.bin` hard-rejects the whole parse, but a missing external *texture*
 // is swallowed inside the loader and degrades silently — the reviewer would be
-// shown an untextured model with no hint that anything was missing. And for
-// Draco/KTX2 we must not call the loader at all: the decoders can't be shipped
-// here (no .wasm host, no `wasm-unsafe-eval` in either host's CSP — see #40's
-// non-goals), so the honest answer is the scene-graph outline plus a banner.
+// shown an untextured model with no hint that anything was missing. And
+// Draco/KTX2 need a decoder the loader doesn't carry: the preflight says which,
+// and the 3D view fetches it on demand (decoders.ts, FHR#136). #40 had these as
+// non-goals (no host could serve .wasm, a CSP without `wasm-unsafe-eval`); a
+// host serves the renderer's sibling chunks now, and a page that refuses the
+// decoder still gets an honest fallback with a banner (index-3d.ts).
 //
 // Pure: JSON in, verdict + plain-language messages out. No three.js, no DOM.
 
@@ -28,14 +30,28 @@ export type Preflight = {
   externalImages: string[];
   /** `extensionsRequired` verbatim. */
   requiredExtensions: string[];
-  /** Required extensions this viewer cannot honour (Draco, KTX2, …). */
+  /** Required extensions this viewer cannot honour at all. */
   unsupportedExtensions: string[];
   /** File uses EXT_meshopt_compression → attach the meshopt decoder. */
   needsMeshopt: boolean;
+  /** Decoders the loader needs, each fetched on demand (FHR#136). */
+  decoders: Decoders;
+};
+
+/** The on-demand decoders: each is a chunk of its own, fetched only when a file needs it. */
+export type Decoders = {
+  /** KTX2/Basis textures (KHR_texture_basisu). */
+  ktx2: boolean;
+  /** Draco geometry (KHR_draco_mesh_compression). */
+  draco: boolean;
 };
 
 /** EXT_meshopt_compression: supported, but only by opting the decoder in. */
 export const MESHOPT = "EXT_meshopt_compression";
+/** KTX2/Basis textures: supported through the on-demand transcoder. */
+export const KTX2 = "KHR_texture_basisu";
+/** Draco geometry: supported through the on-demand decoder. */
+export const DRACO = "KHR_draco_mesh_compression";
 
 /**
  * Extensions three's GLTFLoader handles with no extra decoder or asset. Anything
@@ -118,10 +134,18 @@ function listNames(names: string[], max = 3): string {
 export function preflightGltf(doc: GltfDocument): Preflight {
   const requiredExtensions = doc.extensionsRequired ?? [];
   const usedExtensions = doc.extensionsUsed ?? [];
-  const supported = new Set(SUPPORTED_EXTENSIONS);
+  const supported = new Set([...SUPPORTED_EXTENSIONS, KTX2, DRACO]);
 
   const unsupportedExtensions = requiredExtensions.filter((e) => !supported.has(e));
   const needsMeshopt = requiredExtensions.includes(MESHOPT) || usedExtensions.includes(MESHOPT);
+  const decoders: Decoders = {
+    // Only when required: a texture that merely *uses* KTX2 must carry a
+    // fallback image, and the loader takes that one when it has no transcoder.
+    ktx2: requiredExtensions.includes(KTX2),
+    // Even when only used: GLTFLoader refuses any file that lists Draco without
+    // a decoder, fallback data or not.
+    draco: requiredExtensions.includes(DRACO) || usedExtensions.includes(DRACO),
+  };
 
   const externalBuffers = (doc.buffers ?? [])
     .filter((b) => !isEmbedded(b.uri))
@@ -166,6 +190,7 @@ export function preflightGltf(doc: GltfDocument): Preflight {
     requiredExtensions,
     unsupportedExtensions,
     needsMeshopt,
+    decoders,
   };
 }
 
@@ -180,5 +205,6 @@ export function unreadablePreflight(reason: string): Preflight {
     requiredExtensions: [],
     unsupportedExtensions: [],
     needsMeshopt: false,
+    decoders: { ktx2: false, draco: false },
   };
 }
