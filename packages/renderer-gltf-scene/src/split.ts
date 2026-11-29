@@ -113,6 +113,41 @@ export function splitPanes(
 }
 
 /**
+ * The aspect a camera framing has to fit while the canvas is split: the
+ * narrower pane's. The camera's own aspect describes the whole canvas, and a
+ * framing made for that overflows a column half as wide.
+ */
+export function splitAspect(
+  orientation: SplitOrientation,
+  size: { width: number; height: number },
+  gap: number = SPLIT_GAP,
+): number {
+  return Math.min(...splitPanes(orientation, size, gap).map((p) => p.aspect));
+}
+
+/** What a presentation switch changes about the panes the camera is drawn into. */
+export type PaneLayout = { sideBySide: boolean; split: SplitOrientation };
+
+/**
+ * Whether a switch from `previous` to `next` has to frame the whole model again.
+ *
+ * Entering side-by-side does, and so does turning its cut while in it. The
+ * camera the previous picture left was fitted to a different picture: the whole
+ * canvas rather than half of it, and usually a change rather than the model —
+ * the view flies to the changes on load. Drawn into two half-canvas panes, that
+ * close-up shows a sliver of each version, or nothing at all, until the reviewer
+ * thinks to press Frame all. Side-by-side is for seeing both versions whole, so
+ * it opens the way Frame all leaves it.
+ *
+ * Leaving side-by-side does not: the single viewport is the larger picture, so
+ * what fit a pane still fits, and the reviewer keeps their place.
+ */
+export function framesOnSwitch(previous: PaneLayout, next: PaneLayout): boolean {
+  if (!next.sideBySide) return false;
+  return !previous.sideBySide || previous.split !== next.split;
+}
+
+/**
  * The renderer calls one side-by-side frame makes. Structural and narrow, so
  * this module stays three.js-free and the *order* of those calls — the part that
  * decides whether the gutter is ever written — is testable without a GL context.

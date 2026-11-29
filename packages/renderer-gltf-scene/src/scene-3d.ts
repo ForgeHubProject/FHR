@@ -34,7 +34,15 @@ import { createIsolator } from "./isolate.js";
 import { createCallout, projectToScreen } from "./callout.js";
 import { changeAtHits, isClickGesture, isVisibleInTree, ndcFromPointer } from "./pick.js";
 import { withPaneAspect } from "./camera-sync.js";
-import { drawSplit, splitPanes, type Pane, type PaneSide, type SplitOrientation } from "./split.js";
+import {
+  drawSplit,
+  framesOnSwitch,
+  splitAspect,
+  splitPanes,
+  type Pane,
+  type PaneSide,
+  type SplitOrientation,
+} from "./split.js";
 import { HEATMAP_MODE, versionLayers, type PresentationMode } from "./presentation.js";
 import { createHeatmapLegend, LEGEND_MEASURING, LEGEND_MIXED_SCALE } from "./legend.js";
 import type { Heatmap, HeatmapSummary } from "./heatmap.js";
@@ -359,11 +367,28 @@ export function mountModelScene(container: HTMLElement, options: ModelSceneOptio
   viewport.scene.add(overlay.root);
   viewport.fitFloor(overlay.sceneBox);
 
-  const flyTo = createFlyTo(viewport.camera, viewport.controls);
+  // ── presentation ────────────────────────────────────────────────────────────
+  // Every mode is the same scene with a different set of groups visible, plus —
+  // for side-by-side only — a second scissored pass. Nothing is built or torn
+  // down on a switch, so the selection and the region layout survive it without
+  // anything having to remember to restore them. The camera survives it too,
+  // except into side-by-side: see `framesOnSwitch` in split.ts.
+  let mode: PresentationMode = options.mode ?? "structural";
+  let split: SplitOrientation = options.split ?? "columns";
+
+  /** The shape of the picture a camera move frames for: one pane, in a split. */
+  const framingAspect = (): number =>
+    mode === "side-by-side" ? splitAspect(split, viewport.size()) : viewport.camera.aspect;
+  /** Everything drawn — both versions — or the unit box for a scene with none. */
+  const wholeScene = (): THREE.Box3 => (overlay.sceneBox.isEmpty() ? unitBox() : overlay.sceneBox);
+
+  const flyTo = createFlyTo(viewport.camera, viewport.controls, framingAspect);
   // Start on the whole model, then move to the changes: the reviewer sees what
-  // they are looking at before the camera closes in on what changed.
-  flyTo.snap(overlay.sceneBox.isEmpty() ? unitBox() : overlay.sceneBox);
-  if (options.flyToChangesOnLoad !== false && !overlay.changeBox.isEmpty()) {
+  // they are looking at before the camera closes in on what changed. Not when
+  // the view opens split, which shows both versions whole for the same reason
+  // entering it does.
+  flyTo.snap(wholeScene());
+  if (options.flyToChangesOnLoad !== false && mode !== "side-by-side" && !overlay.changeBox.isEmpty()) {
     flyTo.to(overlay.changeBox, DEFAULT_FLY_MS);
   }
   viewport.onFrame((nowMs) => flyTo.update(nowMs));
@@ -371,13 +396,6 @@ export function mountModelScene(container: HTMLElement, options: ModelSceneOptio
   const onControlStart = (): void => flyTo.cancel();
   viewport.controls.addEventListener("start", onControlStart);
 
-  // ── presentation ────────────────────────────────────────────────────────────
-  // Every mode is the same scene with a different set of groups visible, plus —
-  // for side-by-side only — a second scissored pass. Nothing is built or torn
-  // down on a switch, so the camera, the selection and the region layout all
-  // survive it without anything having to remember to restore them.
-  let mode: PresentationMode = options.mode ?? "structural";
-  let split: SplitOrientation = options.split ?? "columns";
   let blinking = false;
   let showChanges = options.showChanges !== false;
 
@@ -643,6 +661,26 @@ export function mountModelScene(container: HTMLElement, options: ModelSceneOptio
   };
   applyMode();
 
+  /**
+   * Switch presentation or split, then frame the whole model when the switch
+   * put the camera into panes it was not fitted to (`framesOnSwitch`). The
+   * flight is planned after the switch, so against the new panes' aspect.
+   */
+  const switchPanes = (next: { mode: PresentationMode; split: SplitOrientation }): void => {
+    const reframe = framesOnSwitch(
+      { sideBySide: mode === "side-by-side", split },
+      { sideBySide: next.mode === "side-by-side", split: next.split },
+    );
+    const modeChanged = next.mode !== mode;
+    mode = next.mode;
+    split = next.split;
+    if (modeChanged) applyMode();
+    // The next frame re-derives the rects; clearing the key makes the labels
+    // follow rather than stay where the old orientation put them.
+    else labelKey = "";
+    if (reframe) flyTo.to(wholeScene());
+  };
+
   // ── picking ─────────────────────────────────────────────────────────────────
   // Pick against the painted layers only: the ghost of the previous version is
   // context, and clicking through it to the current model is what a reviewer
@@ -787,7 +825,7 @@ export function mountModelScene(container: HTMLElement, options: ModelSceneOptio
       // the model was facing — which is the disorientation this control exists to
       // fix, not to cause. An empty scene box gets the unit box the mount opened
       // on, so the button still does something on a file with no geometry.
-      flyTo.to(overlay.sceneBox.isEmpty() ? unitBox() : overlay.sceneBox);
+      flyTo.to(wholeScene());
     },
     setShowChanges(on: boolean): void {
       if (on === showChanges) return;
@@ -839,15 +877,11 @@ export function mountModelScene(container: HTMLElement, options: ModelSceneOptio
     },
     setMode(next: PresentationMode): void {
       if (next === mode) return;
-      mode = next;
-      applyMode();
+      switchPanes({ mode: next, split });
     },
     setSplit(orientation: SplitOrientation): void {
       if (orientation === split) return;
-      split = orientation;
-      // The next frame re-derives the rects; clearing the key makes the labels
-      // follow rather than stay where the old orientation put them.
-      labelKey = "";
+      switchPanes({ mode, split: orientation });
     },
     setHeatmap(on: boolean): void {
       if (on === heatmapWanted) return;
