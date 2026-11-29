@@ -1,6 +1,16 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import type { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
-import { compressedTextureSupport, DRACO_CHUNK, KTX2_CHUNK, siblingUrl } from "./decoders.js";
+import {
+  compressedTextureSupport,
+  DRACO_CHUNK,
+  KTX2_CHUNK,
+  POLICY_REFUSED,
+  PROBE_SILENT,
+  probeDecoderWorker,
+  probeSource,
+  siblingUrl,
+  type WorkerFactory,
+} from "./decoders.js";
 import { countingKtx2 } from "./model-load.js";
 
 describe("siblingUrl", () => {
@@ -78,5 +88,99 @@ describe("countingKtx2", () => {
     const { loader, failures } = countingKtx2(base, "");
     expect(await call(loader)).toBe("failed: Missing initialization");
     expect(failures().count).toBe(1);
+  });
+});
+
+// A page's security policy can refuse a decoder's worker, its WebAssembly, or
+// (Basis) its runtime-built functions, and three's loaders then wait forever on
+// a worker that never answers. The probe turns each of those into a rejection
+// the banner can say, before the decoder is downloaded.
+describe("probeDecoderWorker", () => {
+  type Fake = {
+    onmessage: ((event: MessageEvent) => void) | null;
+    onerror: ((event: Event) => void) | null;
+    terminated: boolean;
+    terminate(): void;
+  };
+
+  /** Workers that do `act` once the probe has listened to them. */
+  function workers(act: (worker: Fake) => void): { factory: WorkerFactory; made: Fake[] } {
+    const made: Fake[] = [];
+    const factory: WorkerFactory = () => {
+      const worker: Fake = { onmessage: null, onerror: null, terminated: false, terminate() { this.terminated = true; } };
+      made.push(worker);
+      queueMicrotask(() => act(worker));
+      return worker as unknown as ReturnType<WorkerFactory>;
+    };
+    return { factory, made };
+  }
+  const answer = (data: string) => (worker: Fake) => worker.onmessage?.({ data } as MessageEvent);
+
+  beforeEach(() => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("resolves when the worker runs every step, and stops the worker", async () => {
+    const { factory, made } = workers(answer("ok"));
+    await expect(probeDecoderWorker(true, factory)).resolves.toBeUndefined();
+    expect(made[0].terminated).toBe(true);
+  });
+
+  it("rejects when the page refuses the worker", async () => {
+    const { factory, made } = workers((worker) => worker.onerror?.(new Event("error")));
+    await expect(probeDecoderWorker(false, factory)).rejects.toThrow(POLICY_REFUSED);
+    expect(made[0].terminated).toBe(true);
+  });
+
+  it("rejects when building the worker throws, as some browsers do for a refused one", async () => {
+    const factory: WorkerFactory = () => {
+      throw new DOMException("Failed to construct 'Worker'", "SecurityError");
+    };
+    await expect(probeDecoderWorker(false, factory)).rejects.toThrow(POLICY_REFUSED);
+  });
+
+  it("rejects when the worker runs but a step is refused", async () => {
+    await expect(probeDecoderWorker(true, workers(answer("eval")).factory)).rejects.toThrow(POLICY_REFUSED);
+    await expect(probeDecoderWorker(false, workers(answer("wasm")).factory)).rejects.toThrow(POLICY_REFUSED);
+  });
+
+  it("gives up on a worker that never answers", async () => {
+    const { factory, made } = workers(() => {});
+    await expect(probeDecoderWorker(false, factory, 20)).rejects.toThrow(PROBE_SILENT);
+    expect(made[0].terminated).toBe(true);
+  });
+});
+
+describe("probeSource", () => {
+  /** Runs the probe's code here, with stand-ins for what a page's policy refuses. */
+  const run = (source: string, env: { Function?: unknown; WebAssembly?: unknown } = {}) =>
+    new Promise<unknown>((resolve) => {
+      new Function("postMessage", "Function", "WebAssembly", source)(
+        resolve,
+        env.Function ?? Function,
+        env.WebAssembly ?? WebAssembly,
+      );
+    });
+  const refusedEval = function () {
+    throw new EvalError("Evaluating a string as JavaScript violates the policy");
+  };
+  const refusedWasm = { compile: () => Promise.reject(new WebAssembly.CompileError("refused")) };
+
+  it("answers ok where both steps run", async () => {
+    expect(await run(probeSource(true))).toBe("ok");
+    expect(await run(probeSource(false))).toBe("ok");
+  });
+
+  it("names the step refused", async () => {
+    expect(await run(probeSource(true), { Function: refusedEval })).toBe("eval");
+    expect(await run(probeSource(true), { WebAssembly: refusedWasm })).toBe("wasm");
+    expect(await run(probeSource(false), { WebAssembly: refusedWasm })).toBe("wasm");
+  });
+
+  it("only builds a function for a decoder that will (Basis, not Draco)", async () => {
+    expect(await run(probeSource(false), { Function: refusedEval })).toBe("ok");
   });
 });
