@@ -1,6 +1,14 @@
 import { describe, it, expect } from "vitest";
-import { Box3, PerspectiveCamera, Vector3 } from "three";
-import { createFlyTo, DEFAULT_FLY_MS, frameBox, OPENING_DIRECTION, smoothstep, type OrbitLike } from "./flyto.js";
+import { Box3, MathUtils, PerspectiveCamera, Vector3 } from "three";
+import {
+  createFlyTo,
+  DEFAULT_FLY_MS,
+  fitHalfAngle,
+  frameBox,
+  OPENING_DIRECTION,
+  smoothstep,
+  type OrbitLike,
+} from "./flyto.js";
 
 /** OrbitControls' surface as far as the tween is concerned. */
 function fakeControls(): OrbitLike & { updates: number } {
@@ -68,10 +76,53 @@ describe("frameBox", () => {
     expect(framing.position.z).toBeCloseTo(0);
   });
 
+  // A side-by-side column is usually narrower than it is tall. A fit made for
+  // the vertical field alone cut the model off at both sides of such a pane.
+  it("fits a picture narrower than it is tall across its width too", () => {
+    const camera = new PerspectiveCamera(50, 1.5, 0.1, 5000);
+    camera.position.set(0, 0, 10);
+    const box = boxAt(new Vector3(), 2);
+    const radius = box.getSize(new Vector3()).length() / 2;
+    const framing = frameBox(box, camera, 1, undefined, 0.5);
+    const distance = framing.position.distanceTo(framing.target);
+    // At margin 1 the bounding sphere exactly fills the horizontal half-angle.
+    const horizontal = Math.atan(Math.tan(MathUtils.degToRad(25)) * 0.5);
+    expect(Math.asin(radius / distance)).toBeCloseTo(horizontal);
+  });
+
+  it("frames a landscape picture as it always did, and defaults to the camera's aspect", () => {
+    const camera = new PerspectiveCamera(50, 1.5, 0.1, 5000);
+    camera.position.set(0, 0, 10);
+    const box = boxAt(new Vector3(), 2);
+    const vertical = frameBox(box, camera, undefined, undefined, 1.5).position.length();
+    expect(frameBox(box, camera, undefined, undefined, 4).position.length()).toBeCloseTo(vertical);
+    expect(frameBox(box, camera).position.length()).toBeCloseTo(vertical);
+    const radius = box.getSize(new Vector3()).length() / 2;
+    // The box sits on the origin, so the camera's distance from it is the framing's.
+    expect(vertical).toBeCloseTo((radius / Math.sin(MathUtils.degToRad(25))) * 1.35);
+  });
+
   it("leaves the camera alone for an empty box", () => {
     const camera = new PerspectiveCamera();
     camera.position.set(1, 2, 3);
     expect(frameBox(new Box3(), camera).position.toArray()).toEqual([1, 2, 3]);
+  });
+});
+
+describe("fitHalfAngle", () => {
+  it("is the vertical half-angle for a picture at least as wide as it is tall", () => {
+    expect(fitHalfAngle(50, 1)).toBeCloseTo(MathUtils.degToRad(25));
+    expect(fitHalfAngle(50, 2.5)).toBeCloseTo(MathUtils.degToRad(25));
+  });
+
+  it("is the horizontal one for a narrower picture", () => {
+    expect(fitHalfAngle(50, 0.5)).toBeCloseTo(Math.atan(Math.tan(MathUtils.degToRad(25)) * 0.5));
+    expect(fitHalfAngle(50, 0.5)).toBeLessThan(MathUtils.degToRad(25));
+  });
+
+  it("falls back to the vertical one for an aspect that isn't one", () => {
+    // A zero-width pane during a layout pass must not frame from infinitely far.
+    for (const aspect of [0, -1, Number.NaN]) expect(fitHalfAngle(50, aspect)).toBeCloseTo(MathUtils.degToRad(25));
   });
 });
 
@@ -175,6 +226,18 @@ describe("createFlyTo", () => {
     expect(controls.target.x).toBeCloseTo(midX); // continues, doesn't jump
     flyTo.update(1000 + DEFAULT_FLY_MS);
     expect(controls.target.x).toBeCloseTo(-20);
+  });
+
+  it("plans each flight for the picture's aspect, read when the flight starts", () => {
+    const camera = new PerspectiveCamera(50, 1.5, 0.1, 5000);
+    camera.position.set(0, 0, 40);
+    let aspect = 1.5;
+    const flyTo = createFlyTo(camera, fakeControls(), () => aspect);
+    flyTo.to(boxAt(new Vector3()), 0);
+    const canvasFit = camera.position.length();
+    aspect = 0.5; // the same canvas, now a column of a split
+    flyTo.to(boxAt(new Vector3()), 0);
+    expect(camera.position.length()).toBeGreaterThan(canvasFit * 1.5);
   });
 
   it("a zero-duration flight applies immediately", () => {

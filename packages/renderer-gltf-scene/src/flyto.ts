@@ -25,12 +25,36 @@ export type Framing = { position: Vector3; target: Vector3 };
 export const OPENING_DIRECTION: Readonly<Vector3> = new Vector3(1, 0.8, 1).normalize();
 
 /**
+ * The half-angle a bounding sphere has to fit inside for a picture of `aspect`
+ * (width / height): the vertical one, or the horizontal one when the picture is
+ * narrower than it is tall. A landscape picture never reaches the second case,
+ * so its framing is what it always was.
+ */
+export function fitHalfAngle(fovDeg: number, aspect: number): number {
+  const vertical = MathUtils.degToRad(fovDeg) / 2;
+  if (!(aspect > 0) || aspect >= 1) return vertical;
+  return Math.atan(Math.tan(vertical) * aspect);
+}
+
+/**
  * Frame a box: keep the camera's current viewing *direction* (so a fly-to reads
  * as moving closer to the same model, not as teleporting to a new one) and back
- * off far enough that the box's bounding sphere fits the vertical field of view.
+ * off far enough that the box's bounding sphere fits the field of view both ways.
  * `direction`, when given, replaces the current one — the opening view.
+ *
+ * `aspect` is the shape of the picture being framed for, which is not always
+ * the camera's: a side-by-side pane is half the canvas the camera's own aspect
+ * describes (camera-sync.ts swaps the pane's in for each draw). A fit made for
+ * the whole canvas overflows a pane, and in a narrow column it overflows it
+ * sideways, which a vertical-only fit cannot see.
  */
-export function frameBox(box: Box3, camera: PerspectiveCamera, margin = 1.35, direction?: Vector3): Framing {
+export function frameBox(
+  box: Box3,
+  camera: PerspectiveCamera,
+  margin = 1.35,
+  direction?: Vector3,
+  aspect: number = camera.aspect,
+): Framing {
   const target = new Vector3();
   const size = new Vector3();
   if (box.isEmpty()) {
@@ -40,7 +64,7 @@ export function frameBox(box: Box3, camera: PerspectiveCamera, margin = 1.35, di
   box.getSize(size);
 
   const radius = Math.max(size.length() / 2, 1e-4);
-  const halfFov = MathUtils.degToRad(camera.fov) / 2;
+  const halfFov = fitHalfAngle(camera.fov, aspect);
   const distance = (radius / Math.max(Math.sin(halfFov), 1e-4)) * margin;
 
   // The given direction, else the current one from the box — and the opening
@@ -72,8 +96,16 @@ export const DEFAULT_FLY_MS = 650;
 /**
  * A single-slot camera tween. Starting a new flight from wherever the camera
  * currently is means an interrupted flight never snaps.
+ *
+ * `aspect` is asked at the start of every flight: the shape of the picture the
+ * framing has to fit (see `frameBox`). Left out, it is the camera's own — right
+ * for a single viewport, wrong for a split one.
  */
-export function createFlyTo(camera: PerspectiveCamera, controls: OrbitLike): FlyTo {
+export function createFlyTo(
+  camera: PerspectiveCamera,
+  controls: OrbitLike,
+  aspect: () => number = () => camera.aspect,
+): FlyTo {
   let fromPosition: Vector3 | null = null;
   let fromTarget: Vector3 | null = null;
   let to: Framing | null = null;
@@ -90,7 +122,7 @@ export function createFlyTo(camera: PerspectiveCamera, controls: OrbitLike): Fly
   return {
     to(box: Box3, ms: number = DEFAULT_FLY_MS): void {
       if (box.isEmpty()) return;
-      const framing = frameBox(box, camera);
+      const framing = frameBox(box, camera, undefined, undefined, aspect());
       if (ms <= 0) {
         apply(framing);
         return;
@@ -107,7 +139,7 @@ export function createFlyTo(camera: PerspectiveCamera, controls: OrbitLike): Fly
       // sits at the origin, so "current" would be the direction from the model
       // back to the origin — top-down for a model above it, edge-on along X for
       // one beside it — an accident of where the model was authored.
-      apply(frameBox(box, camera, undefined, OPENING_DIRECTION.clone()));
+      apply(frameBox(box, camera, undefined, OPENING_DIRECTION.clone(), aspect()));
     },
     update(nowMs: number): boolean {
       if (!to || !fromPosition || !fromTarget) return false;
