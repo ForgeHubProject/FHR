@@ -148,6 +148,14 @@ func (s meshSide) canonical(p *gltf.Primitive) *canonPrim {
 // today's exact descriptor (hash of the raw bytes, or <unreadable>) when it is
 // not. Signature values only — the wire's geometry rows never come through here.
 func (s meshSide) streamDescriptor(p *gltf.Primitive, stream string) string {
+	if isDraco(p) {
+		// No stream of a Draco primitive has bytes of its own: each is described
+		// by its shape and the compressed geometry it decodes from, so two
+		// different Draco meshes don't read as the same <unreadable> content.
+		idx, _ := primitiveStreamIndex(p, stream)
+		label, _ := geometryEncodingLabel(s.doc, p)
+		return accessorShape(s.doc, idx) + " " + label
+	}
 	if c := s.canonical(p); c.ok {
 		if d, ok := c.desc[stream]; ok {
 			return d
@@ -474,6 +482,15 @@ func canonMeshesEqual(a, b meshSide, am, bm *gltf.Mesh) bool {
 	}
 	for i := range am.Primitives {
 		ap, bp := am.Primitives[i], bm.Primitives[i]
+		if isDraco(ap) || isDraco(bp) {
+			// Compressed geometry is the same mesh only as the same bytes.
+			al, aOK := geometryEncodingLabel(a.doc, ap)
+			bl, bOK := geometryEncodingLabel(b.doc, bp)
+			if !aOK || !bOK || al != bl {
+				return false
+			}
+			continue
+		}
 		ca, cb := a.canonical(ap), b.canonical(bp)
 		switch {
 		case ca.ok && cb.ok:
