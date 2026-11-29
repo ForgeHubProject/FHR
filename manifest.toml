@@ -13,8 +13,8 @@ maintainer  = "ForgeHub Project"
 # whether a re-download is needed.
 
 [formats]
-".gltf" = { handler = "gltf-scene", build = "55de477" }
-".glb"  = { handler = "gltf-scene", build = "55de477" }
+".gltf" = { handler = "gltf-scene", build = "5e2dbb7" }
+".glb"  = { handler = "gltf-scene", build = "5e2dbb7" }
 ".csv"  = { handler = "csv", build = "55de477" }
 ".ipynb" = { handler = "ipynb", build = "55de477" }
 ".obj"  = { handler = "obj", build = "55de477" }
