@@ -20,7 +20,7 @@ maintainer  = "ForgeHub Project"
 ".obj"  = { handler = "obj", build = "784bc48" }
 ".stl"  = { handler = "stl", build = "784bc48" }
 ".ply"  = { handler = "ply", build = "784bc48" }
-".3mf"  = { handler = "3mf", build = "9778ef3" }
+".3mf"  = { handler = "3mf", build = "784bc48" }
 ".off"  = { handler = "off", build = "784bc48" }
 ".dae"  = { handler = "dae", build = "784bc48" }
 ".x3d"  = { handler = "x3d", build = "784bc48" }
