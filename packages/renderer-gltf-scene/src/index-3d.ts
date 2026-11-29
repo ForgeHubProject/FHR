@@ -7,10 +7,16 @@
 // leaves a banner saying what the reviewer is *not* seeing:
 //
 //   real model + diff paint                       ← the point of #44
-//   real model, untextured                          external/undecodable textures
+//   real model, untextured                          external/undecodable textures,
+//                                                   KTX2 whose transcoder couldn't run
 //   real model, no ghost/blink                      base missing, refused or > cap
-//   scene-graph outline (a box per node)            Draco/KTX2, sibling .bin, …
+//   scene-graph outline (a box per node)            sibling .bin, an unknown required
+//                                                   extension, Draco whose decoder
+//                                                   couldn't run
 //   a sentence explaining why there's no picture    unreadable bytes
+//
+// KTX2 and Draco themselves load: their decoders are fetched on demand
+// (decoders.ts, FHR#136), in gltf-scene's own chunk (chunk-3d.ts).
 
 import type { LengthUnit } from "@fhr/renderer-sdk";
 import type { ChangeKind, MountProps } from "@fhr/types";
@@ -27,7 +33,8 @@ import { buildSceneGraph, type SceneNode } from "./scene-graph.js";
 import { buildNameIndex, indirectNodeChanges, type IndirectPaint, type NameIndex } from "./node-index.js";
 import { buildOverlay, type LoadedSide } from "./model-overlay.js";
 import { mountBoxScene, mountModelScene, type SceneHandle } from "./scene-3d.js";
-import { fetchBlobBytes, loadGltf } from "./gltf-load.js";
+import { fetchBlobBytes } from "./gltf-load.js";
+import { DecoderUnavailable, loadModel, type DecoderSource } from "./model-load.js";
 import { preflightGltf, unreadablePreflight, type Preflight } from "./gltf-preflight.js";
 import { createBanners, textureFailureMessage, type BannerList } from "./banner.js";
 import { allowGhostBase, ghostBaseSkippedMessage } from "./limits.js";
@@ -153,28 +160,23 @@ export async function mount3d(
   }
 
   const failedResources: string[] = [];
+  const decoders = pageDecoders(doc);
   let head: LoadedSide;
   try {
-    const { gltf, meshoptReady } = await loadGltf(headBytes, {
-      meshopt: preflight.needsMeshopt,
-      onResourceError: (url) => failedResources.push(url),
-    });
-    if (preflight.needsMeshopt && !meshoptReady) {
-      banners.add(
-        "This file's geometry is meshopt-compressed and the decoder was blocked by this page's " +
-          "security policy, so some geometry may be missing.",
-      );
-    }
+    const { gltf, notes } = await loadModel(headBytes, preflight, decoders, (url) => failedResources.push(url));
+    for (const message of notes) banners.add(message);
     head = { gltf, index: buildNameIndex(headDoc) };
   } catch (err) {
     banners.add(
-      `The model couldn't be decoded (${errText(err)}). ` +
-        "Showing the scene-graph outline instead — the change list below is unaffected.",
+      err instanceof DecoderUnavailable
+        ? err.message
+        : `The model couldn't be decoded (${errText(err)}). ` +
+            "Showing the scene-graph outline instead — the change list below is unaffected.",
     );
     return withCleanup(mountOutline(host, headDoc, props, theme, banners));
   }
 
-  const base = await loadBase(props, banners);
+  const base = await loadBase(props, banners, decoders);
   const changes = nodeChanges(props.diff);
   const meshes = meshChanges(props.diff);
   const materials = materialChanges(props.diff);
@@ -478,7 +480,7 @@ function sessionStore(): PreferenceStore | null {
  * and the A/B blink. Every way this can fail is a banner and a null, never a
  * failed mount: the diff painted on the current model is the part that matters.
  */
-async function loadBase(props: MountProps, banners: BannerList): Promise<LoadedSide | null> {
+async function loadBase(props: MountProps, banners: BannerList, decoders: DecoderSource): Promise<LoadedSide | null> {
   const baseRef = props.blobs?.base;
   const headRef = props.blobs?.head;
   // "view" mode is a single snapshot, and a host may pass the same blob twice.
@@ -506,12 +508,34 @@ async function loadBase(props: MountProps, banners: BannerList): Promise<LoadedS
       banners.add(baseUnavailable(baseReason(preflight)));
       return null;
     }
-    const { gltf } = await loadGltf(bytes, { meshopt: preflight.needsMeshopt });
+    // The previous version is drawn as a ghost, so its textures' notes would
+    // only repeat the current version's; a missing decoder still says so.
+    const { gltf } = await loadModel(bytes, preflight, decoders);
     return { gltf, index: buildNameIndex(doc) };
   } catch (err) {
-    banners.add(baseUnavailable(errText(err)));
+    banners.add(baseUnavailable(err instanceof DecoderUnavailable ? "its Draco decoder couldn't be loaded" : errText(err)));
     return null;
   }
+}
+
+let decoderFactory: ((page: Document) => DecoderSource) | null = null;
+
+/**
+ * Give this viewport the on-demand decoders (FHR#136). gltf-scene's own 3D chunk
+ * does (chunk-3d.ts); the other 3D formats reuse this module to draw their
+ * handlers' plain GLB previews, which never need a decoder, so their chunks
+ * don't carry one: a file that did would be told so.
+ */
+export function useDecoders(factory: (page: Document) => DecoderSource): void {
+  decoderFactory = factory;
+}
+
+const noDecoder = (what: string) => (): Promise<never> =>
+  Promise.reject(new Error(`this viewer has no ${what} decoder`));
+
+/** The page's decoders, shared by every model this view loads. */
+function pageDecoders(page: Document): DecoderSource {
+  return decoderFactory?.(page) ?? { ktx2: noDecoder("KTX2"), draco: noDecoder("Draco") };
 }
 
 function baseReason(preflight: Preflight): string {

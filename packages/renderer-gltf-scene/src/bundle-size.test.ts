@@ -33,7 +33,15 @@ describe("bundle budgets", () => {
   }, 180_000);
 
   it("declares a budget for every published bundle", () => {
-    expect(Object.keys(budgets).sort()).toEqual(["renderer-3d.js", "renderer.js"]);
+    expect(Object.keys(budgets).sort()).toEqual(["renderer-3d.js", "renderer-draco.js", "renderer-ktx2.js", "renderer.js"]);
+  });
+
+  it("keeps each decoder chunk under its gzip budget", () => {
+    for (const file of ["renderer-ktx2.js", "renderer-draco.js"]) {
+      const size = gzipBytes(file);
+      const budget = budgets[file]!;
+      expect(size, `${file} is ${kb(size)} gzip, budget ${kb(budget)}`).toBeLessThanOrEqual(budget);
+    }
   });
 
   it("keeps the 3D chunk under its gzip budget", () => {
@@ -59,5 +67,32 @@ describe("bundle budgets", () => {
   it("puts the real-model loader in the 3D chunk", () => {
     const chunk = read("renderer-3d.js");
     expect(chunk).toContain("GLTFLoader");
+  });
+
+  // FHR#136: the loaders share the 3D chunk's three.js; the decoders' wasm is
+  // fetched only for a file that needs it.
+  it("puts the KTX2 and Draco loaders in the 3D chunk, but not their decoders", () => {
+    const chunk = read("renderer-3d.js");
+    expect(chunk).toContain("THREE.KTX2Loader");
+    expect(chunk).toContain("THREE.DRACOLoader");
+    expect(chunk).toContain("renderer-gltf-scene-ktx2.js");
+    expect(chunk).toContain("renderer-gltf-scene-draco.js");
+    // No wasm inlined here: "AGFzbQ" is the wasm magic number, base64-encoded.
+    expect(chunk).not.toContain("AGFzbQ");
+    // The zstd decoder only raw (non-Basis) KTX2 uses stays out (build.mjs, noZstd).
+    expect(chunk).toContain("zstd-compressed KTX2 that isn't Basis can't be decoded here");
+  });
+
+  it("keeps the decoder chunks to data: no three.js of their own", () => {
+    for (const file of ["renderer-ktx2.js", "renderer-draco.js"]) {
+      const chunk = read(file);
+      for (const marker of ["WebGLRenderer", "BufferGeometry", "GLTFLoader"]) {
+        expect(chunk, `three.js leaked into ${file} (${marker})`).not.toContain(marker);
+      }
+    }
+    expect(read("renderer-ktx2.js")).toContain("BASIS");
+    expect(read("renderer-ktx2.js")).toContain("AGFzbQ");
+    expect(read("renderer-draco.js")).toContain("AGFzbQ");
+    expect(read("renderer-draco.js")).toContain("DracoDecoderModule");
   });
 });

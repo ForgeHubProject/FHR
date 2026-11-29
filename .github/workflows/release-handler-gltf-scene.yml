@@ -108,6 +108,10 @@ jobs:
           cp packages/renderer-gltf-scene/dist/renderer.js renderer-gltf-scene.js
           # The lite bundle lazy-imports this heavy three.js chunk as a sibling.
           cp packages/renderer-gltf-scene/dist/renderer-3d.js renderer-gltf-scene-3d.js
+          # The 3D chunk fetches these decoder chunks, also as siblings, only for
+          # a file with KTX2 textures or Draco geometry (FHR#136).
+          cp packages/renderer-gltf-scene/dist/renderer-ktx2.js renderer-gltf-scene-ktx2.js
+          cp packages/renderer-gltf-scene/dist/renderer-draco.js renderer-gltf-scene-draco.js
 
       - name: Upload renderer artifacts
         uses: actions/upload-artifact@v4
@@ -116,6 +120,8 @@ jobs:
           path: |
             renderer-gltf-scene.js
             renderer-gltf-scene-3d.js
+            renderer-gltf-scene-ktx2.js
+            renderer-gltf-scene-draco.js
 
   release:
     name: Publish rolling release

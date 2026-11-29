@@ -12,7 +12,9 @@
   "fhr": {
     "bundleBudgetGzipBytes": {
       "renderer.js": 20480,
-      "renderer-3d.js": 256000
+      "renderer-3d.js": 256000,
+      "renderer-ktx2.js": 409600,
+      "renderer-draco.js": 153600
     }
   },
   "scripts": {

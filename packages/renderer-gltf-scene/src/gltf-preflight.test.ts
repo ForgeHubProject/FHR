@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { decodeGltf, type GltfDocument } from "./gltf-parse.js";
-import { preflightGltf, unreadablePreflight, MESHOPT } from "./gltf-preflight.js";
+import { preflightGltf, unreadablePreflight, DRACO, KTX2, MESHOPT } from "./gltf-preflight.js";
 import { buildGltf, toGlb, toGltfJson } from "./glb-fixture.js";
 
 /** Preflight a fixture the way production does: decode the bytes, then classify. */
@@ -58,22 +58,44 @@ describe("preflight: the degradation matrix", () => {
     expect(pf.banners).toEqual([]);
   });
 
-  it("required Draco → never call the loader; degrade with a named reason", () => {
+  it("required Draco → load the model with the Draco decoder (FHR#136)", () => {
     const pf = preflightBytes(
-      toGlb(buildGltf({ extensionsRequired: ["KHR_draco_mesh_compression"], extensionsUsed: ["KHR_draco_mesh_compression"] })),
+      toGlb(buildGltf({ extensionsRequired: [DRACO], extensionsUsed: [DRACO] })),
     );
-    expect(pf.canLoadModel).toBe(false);
-    expect(pf.degradation).toBe("unsupported-extension");
-    expect(pf.unsupportedExtensions).toEqual(["KHR_draco_mesh_compression"]);
-    expect(pf.banners[0]).toContain("Draco-compressed geometry");
-    expect(pf.banners[0]).toContain("KHR_draco_mesh_compression");
-    expect(pf.banners[0]).toContain("scene-graph outline");
+    expect(pf.canLoadModel).toBe(true);
+    expect(pf.degradation).toBe("none");
+    expect(pf.unsupportedExtensions).toEqual([]);
+    expect(pf.decoders).toEqual({ ktx2: false, draco: true });
+    expect(pf.banners).toEqual([]);
   });
 
-  it("required KTX2 → same degradation, its own plain-language name", () => {
-    const pf = preflightBytes(toGlb(buildGltf({ extensionsRequired: ["KHR_texture_basisu"] })));
+  it("Draco listed only as used still needs the decoder: the loader refuses the file without one", () => {
+    const pf = preflightBytes(toGlb(buildGltf({ extensionsUsed: [DRACO] })));
+    expect(pf.decoders.draco).toBe(true);
+    expect(pf.canLoadModel).toBe(true);
+  });
+
+  it("required KTX2 → load the model with the Basis transcoder (FHR#136)", () => {
+    const pf = preflightBytes(toGlb(buildGltf({ extensionsRequired: [KTX2], extensionsUsed: [KTX2] })));
+    expect(pf.canLoadModel).toBe(true);
+    expect(pf.decoders).toEqual({ ktx2: true, draco: false });
+    expect(pf.banners).toEqual([]);
+  });
+
+  it("KTX2 listed only as used needs no transcoder: each texture carries a fallback image", () => {
+    const pf = preflightBytes(toGlb(buildGltf({ extensionsUsed: [KTX2] })));
+    expect(pf.decoders.ktx2).toBe(false);
+    expect(pf.canLoadModel).toBe(true);
+  });
+
+  it("a file with neither needs no decoder", () => {
+    expect(preflightBytes(toGlb(buildGltf())).decoders).toEqual({ ktx2: false, draco: false });
+  });
+
+  it("EXT_texture_ktx2, which three's loader doesn't read, is still refused by its plain name", () => {
+    const pf = preflightBytes(toGlb(buildGltf({ extensionsRequired: ["EXT_texture_ktx2"] })));
     expect(pf.canLoadModel).toBe(false);
-    expect(pf.banners[0]).toContain("KTX2/Basis-compressed textures");
+    expect(pf.banners[0]).toContain("KTX2-compressed textures");
   });
 
   it("required meshopt → load the model and opt the decoder in", () => {
@@ -113,7 +135,7 @@ describe("preflight: the degradation matrix", () => {
 
   it("an unsupported extension outranks an external buffer in the banner", () => {
     const pf = preflightBytes(
-      toGltfJson(buildGltf({ extensionsRequired: ["KHR_draco_mesh_compression"], externalBufferUri: "scene.bin" })),
+      toGltfJson(buildGltf({ extensionsRequired: ["VENDOR_secret_sauce"], externalBufferUri: "scene.bin" })),
     );
     expect(pf.degradation).toBe("unsupported-extension");
     expect(pf.banners).toHaveLength(1);
