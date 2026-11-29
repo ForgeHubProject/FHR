@@ -42,7 +42,7 @@ maintainer  = "ForgeHub Project"
 ".jpeg" = { handler = "jpeg", build = "55de477" }
 ".gif"  = { handler = "gif", build = "55de477" }
 ".toml" = { handler = "toml", build = "55de477" }
-".json" = { handler = "json", build = "9778ef3" }
+".json" = { handler = "json", build = "55de477" }
 ".figcraft" = { handler = "figcraft", build = "ac5a9b6" }
 ".psd"  = { handler = "psd", build = "ac5a9b6" }
 ".psb"  = { handler = "psd", build = "ac5a9b6" }
