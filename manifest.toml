@@ -29,7 +29,7 @@ maintainer  = "ForgeHub Project"
 ".usda" = { handler = "usd", build = "55de477" }
 ".usdc" = { handler = "usd", build = "55de477" }
 ".usdz" = { handler = "usd", build = "55de477" }
-".3ds"  = { handler = "3ds", build = "55de477" }
+".3ds"  = { handler = "3ds", build = "5e2dbb7" }
 ".blend"  = { handler = "blend", build = "55de477" }
 ".amf"  = { handler = "amf", build = "55de477" }
 ".wrl"  = { handler = "vrml", build = "55de477" }
