@@ -180,24 +180,55 @@ func (d *mdoc) textureFP(i int) string {
 	if i >= 0 && i < len(d.doc.Textures) {
 		t := d.doc.Textures[i]
 		var img any
-		if t.Source != nil && *t.Source >= 0 && *t.Source < len(d.doc.Images) {
-			im := d.doc.Images[*t.Source]
-			if im.BufferView != nil {
-				b, _ := d.bufferViewBytes(*im.BufferView)
-				s := sha256.Sum256(b)
-				img = []any{im.MimeType, hex.EncodeToString(s[:12])}
-			} else {
-				img = im.URI
-			}
+		if t.Source != nil {
+			img = d.imageFP(*t.Source)
 		}
 		var smp any
 		if t.Sampler != nil && *t.Sampler >= 0 && *t.Sampler < len(d.doc.Samplers) {
 			smp = d.doc.Samplers[*t.Sampler]
 		}
-		fp = hashOf(img, smp, t.Extensions)
+		// An image-format extension's image (KTX2, WebP...) is content like the
+		// core one: its bytes, never its index.
+		exts := t.Extensions
+		var extImages []any
+		for _, es := range textureExtensionSources(t) {
+			extImages = append(extImages, es.extension, d.imageFP(es.source))
+			exts = withExtensionField(exts, es.extension, "source", 0)
+		}
+		fp = hashOf(img, smp, exts, extImages)
 	}
 	d.tex[i] = fp
 	return fp
+}
+
+// imageFP is an image's content: mime type and bytes when it's embedded, its URI
+// when it isn't, nil when the index names no image.
+func (d *mdoc) imageFP(i int) any {
+	if i < 0 || i >= len(d.doc.Images) {
+		return nil
+	}
+	im := d.doc.Images[i]
+	if im.BufferView != nil {
+		b, _ := d.bufferViewBytes(*im.BufferView)
+		s := sha256.Sum256(b)
+		return []any{im.MimeType, hex.EncodeToString(s[:12])}
+	}
+	return im.URI
+}
+
+// primitiveExtensionsFP is a primitive's extensions as content: a Draco
+// primitive's compressed geometry by its bytes, not by its buffer view's index.
+func (d *mdoc) primitiveExtensionsFP(p *gltf.Primitive) gltf.Extensions {
+	draco, ok := primitiveDraco(p)
+	if !ok {
+		return p.Extensions
+	}
+	b, err := d.bufferViewBytes(draco.BufferView)
+	if err != nil {
+		return withExtensionField(p.Extensions, dracoExtension, "bufferView", "missing")
+	}
+	s := sha256.Sum256(b)
+	return withExtensionField(p.Extensions, dracoExtension, "bufferView", hex.EncodeToString(s[:12]))
 }
 
 // materialTextureRefs is a material's texture references, by slot.
@@ -266,7 +297,7 @@ func (d *mdoc) fp(coll, key string) string {
 		}
 		prims := make([]prim, len(m.Primitives))
 		for p, pr := range m.Primitives {
-			prims[p] = prim{Mode: pr.Mode, Attributes: attrs(pr.Attributes), Material: d.keyOf("materials", pr.Material), Extensions: pr.Extensions, Extras: pr.Extras}
+			prims[p] = prim{Mode: pr.Mode, Attributes: attrs(pr.Attributes), Material: d.keyOf("materials", pr.Material), Extensions: d.primitiveExtensionsFP(pr), Extras: pr.Extras}
 			if pr.Indices != nil {
 				prims[p].Indices = d.accessorFP(*pr.Indices)
 			}
@@ -663,16 +694,25 @@ func (a *assembler) texture(s mside, i int) int {
 			return len(a.out.Textures) - 1
 		}
 		t := *d.doc.Textures[i]
-		if t.Source != nil && *t.Source >= 0 && *t.Source < len(d.doc.Images) {
-			src := *t.Source
-			t.Source = gltf.Index(a.memo(a.img, s, src, func() int {
+		image := func(src int) int {
+			return a.memo(a.img, s, src, func() int {
 				im := *d.doc.Images[src]
 				if im.BufferView != nil {
 					im.BufferView = gltf.Index(a.bufferView(s, *im.BufferView))
 				}
 				a.out.Images = append(a.out.Images, &im)
 				return len(a.out.Images) - 1
-			}))
+			})
+		}
+		if t.Source != nil && *t.Source >= 0 && *t.Source < len(d.doc.Images) {
+			t.Source = gltf.Index(image(*t.Source))
+		}
+		// An image-format extension (KTX2, WebP...) names its own image, often
+		// the texture's only one; it comes along and is renumbered the same way.
+		for _, es := range textureExtensionSources(&t) {
+			if es.source >= 0 && es.source < len(d.doc.Images) {
+				t.Extensions = withExtensionField(t.Extensions, es.extension, "source", image(es.source))
+			}
 		}
 		if t.Sampler != nil && *t.Sampler >= 0 && *t.Sampler < len(d.doc.Samplers) {
 			src := *t.Sampler
@@ -767,6 +807,15 @@ func (p *mergePlan) assemble(like mside) (*gltf.Document, error) {
 			}
 			if sp.Indices != nil {
 				pr.Indices = gltf.Index(a.accessor(c.Side, *sp.Indices))
+			}
+			// Draco geometry is one buffer view the accessors don't name: it comes
+			// along, renumbered, or the merged primitive would decode another's bytes.
+			if draco, ok := primitiveDraco(sp); ok {
+				if draco.BufferView >= 0 && draco.BufferView < len(d.doc.BufferViews) {
+					pr.Extensions = withExtensionField(sp.Extensions, dracoExtension, "bufferView", a.bufferView(c.Side, draco.BufferView))
+				} else if a.failed == nil {
+					a.failed = fmt.Errorf("mesh %q: its Draco geometry names buffer view %d, which does not exist", c.Key, draco.BufferView)
+				}
 			}
 			pr.Material = a.ref("materials", d.keyOf("materials", sp.Material))
 			pr.Targets = nil

@@ -1093,7 +1093,7 @@ func textureInfoLabel(doc *gltf.Document, idx *int, texCoord int, extra string) 
 		return fmt.Sprintf("<dangling texture %d>", *idx)
 	}
 	t := doc.Textures[*idx]
-	parts := []string{imageRefLabel(doc, t.Source), samplerRefLabel(doc, t.Sampler), fmt.Sprintf("uv=%d", texCoord)}
+	parts := []string{textureImagesLabel(doc, t), samplerRefLabel(doc, t.Sampler), fmt.Sprintf("uv=%d", texCoord)}
 	if extra != "" {
 		parts = append(parts, extra)
 	}
@@ -1406,6 +1406,11 @@ const (
 // expensive metric (the centroid).
 func diffPrimitiveGeometry(ap, bp *gltf.Primitive, a, b meshSide, path string) (*DiffChange, bool) {
 	geometryPath := childPath(path, "geometry")
+	if isDraco(ap) || isDraco(bp) {
+		// Draco keeps every stream in one compressed buffer, compared whole
+		// (compressed.go). The centroid needs plain vertex bytes, so it's not offered.
+		return diffCompressedGeometry(ap, bp, a, b, geometryPath), false
+	}
 	var streams []DiffChange
 	var aBlocked, bBlocked, positionChanged bool
 
