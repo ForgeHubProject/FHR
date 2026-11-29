@@ -18,7 +18,7 @@ maintainer  = "ForgeHub Project"
 ".csv"  = { handler = "csv", build = "9778ef3" }
 ".ipynb" = { handler = "ipynb", build = "9778ef3" }
 ".obj"  = { handler = "obj", build = "784bc48" }
-".stl"  = { handler = "stl", build = "784bc48" }
+".stl"  = { handler = "stl", build = "55de477" }
 ".ply"  = { handler = "ply", build = "784bc48" }
 ".3mf"  = { handler = "3mf", build = "784bc48" }
 ".off"  = { handler = "off", build = "784bc48" }
