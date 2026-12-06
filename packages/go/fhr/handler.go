@@ -1,7 +1,8 @@
 // Package fhr is the Go side of the FHR handler contract: the StructuredDiff
 // wire types, and the two entry points every handler binary exposes — the
-// subprocess protocol forge speaks (SPEC.md) and the wasm global ForgeHub and
-// forge's --web shell call (SPEC-RENDERING.md §4, Tier B).
+// subprocess protocol forge speaks (SPEC.md) and the fhr-wasm-1 module
+// ForgeHub runs on its server and in the browser (SPEC.md §7; SPEC-RENDERING.md
+// §4, Tier B).
 //
 // A handler implements Handler and hands it to Run from its main package:
 //
@@ -10,15 +11,12 @@
 //	}
 //
 // The build target picks the entry point — a native build speaks the
-// subprocess protocol, a GOOS=js build registers the wasm global — so both
-// run the exact same Handler and cannot drift from each other.
+// subprocess protocol, a GOOS=wasip1 -buildmode=c-shared build exports the
+// fhr-wasm-1 calls — so both run the exact same Handler and cannot drift from
+// each other.
 package fhr
 
-import (
-	"fmt"
-	"strings"
-	"unicode"
-)
+import "fmt"
 
 // ProtocolVersion is the subprocess/wasm protocol revision these entry points
 // speak. Info.Protocol defaults to it.
@@ -145,25 +143,3 @@ func (i Info) withDefaults(h Handler) Info {
 
 // binaryName is the released binary's name, used in the usage line.
 func (i Info) binaryName() string { return "forge-handler-" + i.ID }
-
-// GlobalName is the JS global a wasm build registers its api under:
-// "__forgeHandler" plus the id in PascalCase ("gltf-scene" → GltfScene). Hosts
-// discover it by the "__forgeHandler" prefix, so only the prefix is contract;
-// the suffix keeps two handlers loaded on one page from colliding.
-func GlobalName(id string) string {
-	var b strings.Builder
-	b.WriteString("__forgeHandler")
-	upper := true
-	for _, r := range id {
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
-			upper = true
-			continue
-		}
-		if upper {
-			r = unicode.ToUpper(r)
-			upper = false
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
-}

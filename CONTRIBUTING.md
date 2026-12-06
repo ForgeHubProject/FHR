@@ -32,8 +32,9 @@ as a WASM module. The language is completely up to you.
 
 **Writing it in Go?** Don't copy the protocol plumbing — use the shared
 module in `packages/go`. Package `fhr` holds the wire types and both entry
-points (the subprocess protocol for native builds, the `__forgeHandler*` wasm
-global for `GOOS=js` builds), so your package is just the format logic plus:
+points (the subprocess protocol for native builds, the fhr-wasm-1 module for
+`GOOS=wasip1 -buildmode=c-shared` builds), so your package is just the format
+logic plus:
 
 ```go
 func main() {

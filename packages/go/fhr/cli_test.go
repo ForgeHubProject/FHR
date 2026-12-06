@@ -150,20 +150,6 @@ func TestInfo(t *testing.T) {
 	}
 }
 
-func TestGlobalName(t *testing.T) {
-	for id, want := range map[string]string{
-		"csv":        "__forgeHandlerCsv",
-		"gltf-scene": "__forgeHandlerGltfScene",
-		"image-meta": "__forgeHandlerImageMeta",
-		"ipynb":      "__forgeHandlerIpynb",
-		"obj":        "__forgeHandlerObj",
-	} {
-		if got := GlobalName(id); got != want {
-			t.Errorf("GlobalName(%q) = %q, want %q", id, got, want)
-		}
-	}
-}
-
 // previewStub is a stub that also converts: its preview is the input reversed.
 type previewStub struct{ stub }
 

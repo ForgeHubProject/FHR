@@ -47,10 +47,6 @@ jobs:
           - goos: windows
             goarch: amd64
             asset: forge-handler-toml_windows-amd64.exe
-          # Browser build for client-side (Tier B) diff. Standard Go wasm.
-          - goos: js
-            goarch: wasm
-            asset: forge-handler-toml.wasm
           # The language-neutral wasm build (fhr-wasm-1, SPEC §7): the one any host
           # loads the same way, whatever language a handler is written in. Its
           # exports need Go 1.24+; the builds above stay on the go.mod version.
@@ -146,7 +142,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           title="toml (latest)"
-          notes="Rolling release — always points to the latest build from main. Includes native binaries, both wasm builds (Go js and fhr-wasm-1), and the renderer bundle."
+          notes="Rolling release — always points to the latest build from main. Includes native binaries, the fhr-wasm-1 module, and the renderer bundle."
           if gh release view toml-latest >/dev/null 2>&1; then
             gh release upload toml-latest dist/* --clobber
             # --clobber only replaces same-named assets. Drop any this build no
