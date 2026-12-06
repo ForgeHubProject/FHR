@@ -520,8 +520,13 @@ lets ForgeHub deliver value while it is designed.
 2. Go `wasm` binary size: the standard-Go build of `handler-gltf-scene` is
    ~3.7 MB uncompressed (~1 MB gzipped over the wire). Acceptable for P1;
    revisit TinyGo only if Tier B adoption makes the download a real cost.
-3. Blob-size ceiling for offering Tier B at all (proposal: hide above
-   200 MB combined).
+3. ~~Blob-size ceiling for offering Tier B at all (proposal: hide above
+   200 MB combined).~~ **Resolved:** 100 MiB per revision (the proposed 200 MB
+   combined), measured in #74 and ForgeHub#329. The glTF handler needs about four
+   times its two files in memory and diffs a 100 MB pair in ~2-5 s, inside the
+   browser's 15 s timeout. The server's own limit is separate and lower (32 MiB
+   by default, `FORGEHUB_HANDLER_MAX_BYTES`); above Tier B's, Tier L
+   (`forge diff --web`) has none.
 4. Deep-link protocol (`forge://…`) vs. copyable command for "Open in forge"
    (proposal: copyable command first; protocol handlers are per-OS pain).
 5. ~~Does ForgeHub server ever adopt the WASM builds itself (ForgeHub#59
