@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env -S node --no-warnings=ExperimentalWarning
 // `go test -exec` runner for GOOS=wasip1 test binaries, on Node's own WASI
 // (no wasmtime or wazero to install). Go passes the .wasm path, then the test
 // flags. The binary sees the whole file system at / and starts in the

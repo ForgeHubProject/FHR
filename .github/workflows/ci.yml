@@ -65,9 +65,11 @@ jobs:
         with:
           go-version-file: packages/go/go.mod
 
+      # Runs the wasm test binaries (the fhr-wasm-1 test step below). Node 24:
+      # Node 20's WASI segfaulted on handler-blend's suite.
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
 
       - name: Vet (native)
         run: go vet ./...
@@ -188,10 +190,11 @@ jobs:
           # `defaults.run.working-directory` above, so this stays a repo path.
           go-version-file: ${{ matrix.package }}/go.mod
 
-      # Runs the wasm test binary (see the fhr-wasm-1 test step below).
+      # Runs the wasm test binary (see the fhr-wasm-1 test step below). Node 24:
+      # Node 20's WASI segfaulted on handler-blend's suite.
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
 
       - name: Vet
         run: go vet -mod=mod ./...
