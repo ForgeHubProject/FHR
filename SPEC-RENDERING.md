@@ -126,7 +126,7 @@ Two additions to the §4 manifest, both following the post-FHR#4 flat shape:
 [assets.handlers."gltf-scene"]
 "linux-amd64" = "https://github.com/forgehubproject/fhr/releases/download/gltf-scene-latest/forge-handler-gltf-scene-linux-amd64"
 # ... existing platforms ...
-"wasm"        = "https://github.com/forgehubproject/fhr/releases/download/gltf-scene-latest/forge-handler-gltf-scene.wasm"
+"wasm-fhr1"   = "https://github.com/forgehubproject/fhr/releases/download/gltf-scene-latest/forge-handler-gltf-scene.fhr1.wasm"
 
 # Renderer bundle — not platform-keyed; one ESM target.
 [assets.renderers]
@@ -140,9 +140,12 @@ are always released together under one content-hash build** — this preserves
 the "no version skew between StructuredDiff producer and consumer" guarantee
 of SPEC.md §11 without semver.
 
-WASM builds come from the same Go source (`GOOS=js GOARCH=wasm`, or TinyGo if
-size demands it). A handler package MAY omit the `wasm` key; consumers then
-simply cannot offer in-browser compute for that format (§4, Tier B).
+The WASM build is the handler's `fhr-wasm-1` module (SPEC.md §7), built from
+the same source: `GOOS=wasip1 GOARCH=wasm -buildmode=c-shared` for Go, the
+`wasm32-unknown-unknown` library for Rust. (It was a Go-only `GOOS=js` build
+under a `wasm` key until #126 retired it.) A handler package MAY omit the
+`wasm-fhr1` key; consumers then simply cannot offer in-browser compute for that
+format (§4, Tier B).
 
 ### 2d. Installation and pinning
 
@@ -486,7 +489,8 @@ lets ForgeHub deliver value while it is designed.
 1. **P1 — Contract + first artifacts (landed):** `mount()` contract types in
    `@fhr/types`; `@fhr/renderer-sdk`; a reference `renderer-gltf-scene` bundle
    shipping the lite DOM change-tree view; a `wasm` build of the handler
-   (`syscall/js`, exposing `diff`/`merge`/`info`); manifest §2c keys; release
+   (`syscall/js`, exposing `diff`/`merge`/`info`; replaced by the fhr-wasm-1
+   module, #126); manifest §2c keys; release
    workflow builds + attaches the wasm build and renderer bundle. **Deferred
    within P1:** the interactive three.js viewport (`view` mode) — ported from
    ForgeHub's `GltfSceneView` — drops in behind the same `mount()` contract

@@ -51,6 +51,7 @@ GOOS=linux   GOARCH=amd64 go build -o forge-handler-example_linux-amd64   .
 GOOS=darwin  GOARCH=arm64 go build -o forge-handler-example_darwin-arm64  .
 GOOS=windows GOARCH=amd64 go build -o forge-handler-example_windows-amd64.exe .
 
-# WASM (for ForgeHub API sandboxed execution)
+# A WASI command: the same stdin/stdout protocol under a WASI runtime. ForgeHub
+# runs fhr-wasm-1 modules instead (SPEC.md §7), which packages/go/fhr builds.
 GOOS=wasip1 GOARCH=wasm  go build -o forge-handler-example.wasm .
 ```

@@ -68,8 +68,7 @@ jobs:
             target: x86_64-pc-windows-msvc
             asset: forge-handler-figcraft_windows-amd64.exe
           # The language-neutral wasm build (fhr-wasm-1, SPEC §7): the library
-          # as a wasm32 module, the one ForgeHub loads. There is no Go js
-          # build of a Rust handler.
+          # as a wasm32 module, the one ForgeHub loads.
           - os: ubuntu-latest
             target: wasm32-unknown-unknown
             asset: forge-handler-figcraft.fhr1.wasm

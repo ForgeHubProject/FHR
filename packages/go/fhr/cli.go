@@ -51,7 +51,7 @@ type cliError struct{ err error }
 // RunCLI is the subprocess protocol: one call per process, the subcommand in
 // args[0], the payload on stdin, the answer on stdout. It returns the process
 // exit code. Run calls it with the real process streams on native builds; it is
-// exported so the protocol can be exercised in-process (and under GOOS=js,
+// exported so the protocol can be exercised in-process (and under GOOS=wasip1,
 // where the wasm tests run it too).
 func RunCLI(h Handler, info Info, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	info = info.withDefaults(h)

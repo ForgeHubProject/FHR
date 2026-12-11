@@ -161,7 +161,7 @@ maintainer  = "ForgeHub Project"
 "darwin-amd64"  = "handlers/gltf-scene/1.0.0/forge-handler-gltf-scene_darwin-amd64"
 "darwin-arm64"  = "handlers/gltf-scene/1.0.0/forge-handler-gltf-scene_darwin-arm64"
 "windows-amd64" = "handlers/gltf-scene/1.0.0/forge-handler-gltf-scene_windows-amd64.exe"
-"wasm"          = "handlers/gltf-scene/1.0.0/forge-handler-gltf-scene.wasm"
+"wasm-fhr1"     = "handlers/gltf-scene/1.0.0/forge-handler-gltf-scene.fhr1.wasm"
 
 [assets.renderers."gltf-scene"."1.0.0"]
 "esm" = "renderers/gltf-scene/1.0.0/renderer.js"
@@ -585,18 +585,11 @@ browsers alike), and Go handlers get the module for free: built with
 `packages/go/fhr` serves the same `Handler` through `fhr_call`, running the
 handler's `main` once on the first call so its `fhr.Run` line registers it.
 
-**WASM, the older Go-only entry points.** Until ForgeHub loads `fhr-wasm-1`
-everywhere, handlers also ship the `GOOS=js` build it loads today (the
-manifest's `"wasm"` asset), which registers one global whose name starts
-with `__forgeHandler` (`__forgeHandlerGltfScene`) holding the same calls:
-`diff(base, head)`, `merge(base, ours, theirs)` and `info()` take `Uint8Array`s
-and return a JSON string (`{"error": "…"}` on failure), as does
-`applyChoices(merged, theirs, takeJSON)` when present; `preview(blob)`, when
-present, returns an object — `{ mediaType, blob: Uint8Array }` or `{ error }` —
-so a large preview never round-trips through base64. `import(blob)` answers the
-same shape, and `export(glb, format)` answers `{ blob: Uint8Array }` or `{ error }`.
-A host needs Go's own `wasm_exec` glue to start one, which is why it is being
-retired. Go handlers get it, and the subprocess protocol above, from `packages/go/fhr`.
+**Retired: the Go-only `GOOS=js` build.** Handlers used to ship a second wasm
+build as the manifest's `"wasm"` asset: a Go `GOOS=js` binary registering a
+`__forgeHandler…` global, which a host could start only with Go's own
+`wasm_exec` glue. Hosts load `fhr-wasm-1` alone now, and no handler ships the
+old build (#126).
 
 ---
 
@@ -765,11 +758,10 @@ Rust (`packages/example-handler-rust` is a complete one). See
 GOOS=linux   GOARCH=amd64 go build -o forge-handler-myformat_linux-amd64 .
 GOOS=darwin  GOARCH=arm64 go build -o forge-handler-myformat_darwin-arm64 .
 GOOS=windows GOARCH=amd64 go build -o forge-handler-myformat_windows-amd64.exe .
-# WASM: fhr-wasm-1 (Go 1.24+), and the older Go-only build ForgeHub loads until it moves over
+# WASM: the fhr-wasm-1 module (Go 1.24+)
 GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -o forge-handler-myformat.fhr1.wasm .
-GOOS=js     GOARCH=wasm go build -o forge-handler-myformat.wasm .
 
-# Rust: the binary and the fhr-wasm-1 module (no GOOS=js build — hosts take fhr-wasm-1 alone)
+# Rust: the binary and the fhr-wasm-1 module
 cargo build --release -p my-handler
 cargo build --release -p my-handler --lib --target wasm32-unknown-unknown
 ```
