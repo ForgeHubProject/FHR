@@ -32,7 +32,7 @@ maintainer  = "ForgeHub Project"
 ".3ds"  = { handler = "3ds", build = "7b215f2" }
 ".blend"  = { handler = "blend", build = "7b215f2" }
 ".amf"  = { handler = "amf", build = "7b215f2" }
-".wrl"  = { handler = "vrml", build = "7b215f2" }
+".wrl"  = { handler = "vrml", build = "b836ba6" }
 ".dxf"  = { handler = "dxf", build = "7b215f2" }
 ".svg"  = { handler = "svg", build = "55de477" }
 ".wav"  = { handler = "wav", build = "55de477" }
