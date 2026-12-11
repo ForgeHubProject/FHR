@@ -22,7 +22,7 @@ maintainer  = "ForgeHub Project"
 ".ply"  = { handler = "ply", build = "7b215f2" }
 ".3mf"  = { handler = "3mf", build = "7b215f2" }
 ".off"  = { handler = "off", build = "7b215f2" }
-".dae"  = { handler = "dae", build = "7b215f2" }
+".dae"  = { handler = "dae", build = "b836ba6" }
 ".x3d"  = { handler = "x3d", build = "7b215f2" }
 ".fbx"  = { handler = "fbx", build = "7b215f2" }
 ".usd"  = { handler = "usd", build = "7b215f2" }
