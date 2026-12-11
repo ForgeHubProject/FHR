@@ -40,7 +40,7 @@ maintainer  = "ForgeHub Project"
 ".png"  = { handler = "png", build = "b836ba6" }
 ".jpg"  = { handler = "jpeg", build = "b836ba6" }
 ".jpeg" = { handler = "jpeg", build = "b836ba6" }
-".gif"  = { handler = "gif", build = "55de477" }
+".gif"  = { handler = "gif", build = "b836ba6" }
 ".toml" = { handler = "toml", build = "b836ba6" }
 ".json" = { handler = "json", build = "b836ba6" }
 ".figcraft" = { handler = "figcraft", build = "ac5a9b6" }
