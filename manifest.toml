@@ -35,7 +35,7 @@ maintainer  = "ForgeHub Project"
 ".wrl"  = { handler = "vrml", build = "b836ba6" }
 ".dxf"  = { handler = "dxf", build = "7b215f2" }
 ".svg"  = { handler = "svg", build = "b836ba6" }
-".wav"  = { handler = "wav", build = "55de477" }
+".wav"  = { handler = "wav", build = "b836ba6" }
 ".geojson" = { handler = "geojson", build = "b836ba6" }
 ".png"  = { handler = "png", build = "b836ba6" }
 ".jpg"  = { handler = "jpeg", build = "b836ba6" }
