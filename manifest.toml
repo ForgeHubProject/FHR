@@ -38,8 +38,8 @@ maintainer  = "ForgeHub Project"
 ".wav"  = { handler = "wav", build = "55de477" }
 ".geojson" = { handler = "geojson", build = "55de477" }
 ".png"  = { handler = "png", build = "55de477" }
-".jpg"  = { handler = "jpeg", build = "55de477" }
-".jpeg" = { handler = "jpeg", build = "55de477" }
+".jpg"  = { handler = "jpeg", build = "b836ba6" }
+".jpeg" = { handler = "jpeg", build = "b836ba6" }
 ".gif"  = { handler = "gif", build = "55de477" }
 ".toml" = { handler = "toml", build = "55de477" }
 ".json" = { handler = "json", build = "b836ba6" }
