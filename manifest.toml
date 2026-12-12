@@ -44,8 +44,8 @@ maintainer  = "ForgeHub Project"
 ".toml" = { handler = "toml", build = "b836ba6" }
 ".json" = { handler = "json", build = "b836ba6" }
 ".figcraft" = { handler = "figcraft", build = "ac5a9b6" }
-".psd"  = { handler = "psd", build = "ac5a9b6" }
-".psb"  = { handler = "psd", build = "ac5a9b6" }
+".psd"  = { handler = "psd", build = "b836ba6" }
+".psb"  = { handler = "psd", build = "b836ba6" }
 
 # ── Assets ────────────────────────────────────────────────────────────────────
 # Full download URLs for handler binaries.
