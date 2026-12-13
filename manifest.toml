@@ -387,3 +387,34 @@ maintainer  = "ForgeHub Project"
 "json"       = "https://github.com/forgehubproject/fhr/releases/download/json-latest/renderer-json.js"
 "figcraft"   = "https://github.com/forgehubproject/fhr/releases/download/figcraft-latest/renderer-figcraft.js"
 "psd"        = "https://github.com/forgehubproject/fhr/releases/download/psd-latest/renderer-psd.js"
+
+# ── Limits ────────────────────────────────────────────────────────────────────
+# The largest file, per side, a host gives each handler (diff, merge, preview,
+# conversion), at the reference budget: what the glTF handler takes inside a
+# 5 s timeout, 32 MiB. A host scales every figure by its own budget (ForgeHub:
+# FORGEHUB_HANDLER_MAX_BYTES, so at 16 MiB each handler gets half). A handler
+# not listed gets the budget itself. forge's local `diff --web` has no limit.
+#
+# Measured through ForgeHub's runtime on worst-case pairs (a change in every
+# tenth record, every mesh moved): the largest round size whose slower of diff
+# and merge stays near 4 s with handler memory under ~512 MiB, at most 128 MiB.
+# Method and results: ForgeHub's scripts/handler-limits/ (#74). Not measured
+# yet, so at the default: 3ds, 3mf, amf, blend, dae, fbx, usd, vrml, x3d,
+# figcraft, psd.
+[limits]
+"png"        = { max-bytes = 134217728 }  # 128 MiB: 1.0 s, 261 MiB at 135 MiB
+"gif"        = { max-bytes = 134217728 }  # 128 MiB: 1.3 s, 336 MiB at 174 MiB
+"jpeg"       = { max-bytes = 134217728 }  # 128 MiB: 0.7 s, 248 MiB
+"wav"        = { max-bytes = 134217728 }  # 128 MiB: 1.0 s, 260 MiB
+"stl"        = { max-bytes = 67108864 }   # 64 MiB: 2.8 s, 319 MiB
+"gltf-scene" = { max-bytes = 33554432 }   # 32 MiB: diff 3.1 s, merge 4.1 s, 276 MiB
+"csv"        = { max-bytes = 16777216 }   # 16 MiB: 4.6 s, 378 MiB at 22 MiB
+"off"        = { max-bytes = 12582912 }   # 12 MiB: 4.1 s at 14.7 MiB
+"ply"        = { max-bytes = 8388608 }    # 8 MiB: 2.8 s at 7.3 MiB, 5.2 s at 14.7
+"ipynb"      = { max-bytes = 8388608 }    # 8 MiB: 3.5 s at 8.9 MiB
+"obj"        = { max-bytes = 6291456 }    # 6 MiB: 3.8 s, 264 MiB at 7.2 MiB
+"json"       = { max-bytes = 4194304 }    # 4 MiB: 4.0 s at 4.5 MiB
+"dxf"        = { max-bytes = 4194304 }    # 4 MiB: 3.3 s, 248 MiB at 4.6 MiB
+"geojson"    = { max-bytes = 2097152 }    # 2 MiB: 3.4 s at 2.3 MiB
+"toml"       = { max-bytes = 1048576 }    # 1 MiB: 2.8 s at 1.2 MiB
+"svg"        = { max-bytes = 1048576 }    # 1 MiB: 2.1 s at 1.1 MiB; 4 GiB of memory at 4.4 MiB

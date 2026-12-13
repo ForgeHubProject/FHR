@@ -165,12 +165,20 @@ maintainer  = "ForgeHub Project"
 
 [assets.renderers."gltf-scene"."1.0.0"]
 "esm" = "renderers/gltf-scene/1.0.0/renderer.js"
+
+# Optional: the largest file, per side, a host gives a handler at the reference budget.
+[limits]
+"gltf-scene" = { max-bytes = 33554432 }
 ```
 
 **Rules:**
 - Extensions map directly to handlers — flat, no hierarchy.
 - If two sources claim the same extension, Forge warns and requires `--source` or `forge formats pin` to resolve.
 - `plain-text` is never listed; it is built into Forge.
+- `[limits]` is optional. Each handler's `max-bytes` is the largest file, per side, a host gives it to diff, merge, preview or convert, measured at the reference budget: what the glTF handler takes inside a 5 s timeout, 32 MiB.
+  - **Hosts:** a host scales every figure by its own budget (ForgeHub: `FORGEHUB_HANDLER_MAX_BYTES`), and gives a handler with no figure the budget itself.
+  - **Measuring:** figures come from worst-case inputs; ForgeHub's `scripts/handler-limits/` is the method.
+  - **forge:** `forge diff` on a person's own machine has no limit and ignores the table.
 
 ---
 
