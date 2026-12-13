@@ -530,7 +530,9 @@ lets ForgeHub deliver value while it is designed.
    times its two files in memory and diffs a 100 MB pair in ~2-5 s, inside the
    browser's 15 s timeout. The server's own limit is separate and lower (32 MiB
    by default, `FORGEHUB_HANDLER_MAX_BYTES`); above Tier B's, Tier L
-   (`forge diff --web`) has none.
+   (`forge diff --web`) has none. Both are per handler since the manifest's
+   `[limits]` (SPEC.md §4, #74): a handler given less than glTF's 32 MiB gets
+   proportionally less in the browser too, and none gets more than 100 MiB.
 4. Deep-link protocol (`forge://…`) vs. copyable command for "Open in forge"
    (proposal: copyable command first; protocol handlers are per-OS pain).
 5. ~~Does ForgeHub server ever adopt the WASM builds itself (ForgeHub#59
