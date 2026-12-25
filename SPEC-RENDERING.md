@@ -312,8 +312,13 @@ viewers become the first two published bundles. Sandboxing for community
 ### 3b. forge local web UI — `forge diff --web`
 
 ```
-forge diff <file> [<base>..<head>] --web
+forge diff --web [<base>..<head>] [--] <file>
 ```
+
+Revisions come before the path, as in git, and `--` marks what follows as a
+path: it lets a path start with `-`, and lets forge read a path the working
+tree doesn't have. With no range, forge compares the working tree against
+`HEAD`. `--web` takes exactly one path.
 
 1. Resolves the handler + renderer for the file (per-repo scope via
    `.forge/formats`, pinned build via `.forge/handlers`).
@@ -360,8 +365,10 @@ Invariants:
 - **Honest costs.** The Tier-B option displays the download it implies
   ("Render in browser — downloads 2 × 84 MB"); it is hidden entirely when
   capability detection fails. Tier L is offered as **"Open in forge"** — a
-  copyable `forge diff --web <file> <base>..<head>` command (deep link
-  protocol optional, later).
+  copyable `forge diff --web <base>..<head> -- <file>` command (§3b; deep
+  link protocol optional, later). Where one command can't name the diff
+  the page shows — a root commit has no base, a rename has two paths — the
+  hand-off says so rather than offer a command for a different diff.
 - **Sticky preference.** The chosen mode persists per format (and optionally
   per repo/device); a global "prefer client-side rendering" lives in user
   settings. Toggle usage is itself a signal of where Tier S is too slow.
