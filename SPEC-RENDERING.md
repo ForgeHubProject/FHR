@@ -366,9 +366,10 @@ Invariants:
   ("Render in browser — downloads 2 × 84 MB"); it is hidden entirely when
   capability detection fails. Tier L is offered as **"Open in forge"** — a
   copyable `forge diff --web <base>..<head> -- <file>` command (§3b; deep
-  link protocol optional, later). Where one command can't name the diff
-  the page shows — a root commit has no base, a rename has two paths — the
-  hand-off says so rather than offer a command for a different diff.
+  link protocol optional, later). A renamed file is compared at its new
+  path, where it reads as a new file. A file in a repository's first commit
+  has no base revision to name, so the hand-off says so rather than offer a
+  command for a different diff.
 - **Sticky preference.** The chosen mode persists per format (and optionally
   per repo/device); a global "prefer client-side rendering" lives in user
   settings. Toggle usage is itself a signal of where Tier S is too slow.
