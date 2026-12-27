@@ -5,7 +5,8 @@ implement one `Handler`, and the SDK gives you both entry points (SPEC.md §7):
 
 - **the subprocess protocol** forge runs on people's machines: `match`, `diff`,
   `merge`, `preview`, `apply-choices`, `import`, `export` and `info`, as JSON
-  over stdin/stdout. Call `fhr::run` from `main`.
+  over stdin/stdout, and `call`, which names the files instead of sending them
+  as base64. Call `fhr::run` from `main`.
 - **the `fhr-wasm-1` module** ForgeHub runs on its server and in browsers. Add
   `fhr::export_wasm!` to your library.
 

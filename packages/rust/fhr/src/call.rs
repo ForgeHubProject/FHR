@@ -13,12 +13,16 @@ use crate::{export_format, no_preview, Handler, MEDIA_TYPE_GLB};
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
-struct Request {
-    op: String,
-    blobs: Vec<i64>,
+pub(crate) struct Request {
+    pub(crate) op: String,
+    pub(crate) blobs: Vec<i64>,
     path: String,
     format: String,
     take: Vec<String>,
+    /// The files transport's (`files.rs`): where the blobs are, and where the
+    /// answer's blob goes. fhr-wasm-1 has no files.
+    pub(crate) files: Vec<String>,
+    pub(crate) out: String,
 }
 
 /// Answer one fhr-wasm-1 request. Never panics: a malformed request, a call the
@@ -37,7 +41,7 @@ pub fn call<H: Handler + ?Sized>(handler: &H, request: &[u8]) -> Vec<u8> {
     }
 }
 
-fn panic_message(panic: &Box<dyn std::any::Any + Send>) -> String {
+pub(crate) fn panic_message(panic: &Box<dyn std::any::Any + Send>) -> String {
     if let Some(s) = panic.downcast_ref::<&str>() {
         (*s).to_string()
     } else if let Some(s) = panic.downcast_ref::<String>() {
@@ -49,6 +53,21 @@ fn panic_message(panic: &Box<dyn std::any::Any + Send>) -> String {
 
 fn answer<H: Handler + ?Sized>(h: &H, request: &[u8]) -> Result<(Value, Vec<Vec<u8>>), String> {
     let (r, blobs) = decode_request(request)?;
+    if !r.files.is_empty() || !r.out.is_empty() {
+        return Err(
+            r#"fhr-wasm-1 carries blobs, not "files" or "out": a module has no files"#.into(),
+        );
+    }
+    dispatch(h, &r, &blobs)
+}
+
+/// One call, its blobs already in hand: what fhr-wasm-1 and the files
+/// transport share. Returns the result and the blobs it carries.
+pub(crate) fn dispatch<H: Handler + ?Sized>(
+    h: &H,
+    r: &Request,
+    blobs: &[&[u8]],
+) -> Result<(Value, Vec<Vec<u8>>), String> {
     let info = h.info().with_defaults();
     let take = |names: &[&str]| -> Result<(), String> {
         if blobs.len() == names.len() {

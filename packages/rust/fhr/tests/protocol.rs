@@ -128,7 +128,7 @@ fn usage_and_unknown_subcommand() {
         (
             1,
             String::new(),
-            "usage: forge-handler-stub <match|diff|merge|info> [filepath]\n".into()
+            "usage: forge-handler-stub <match|diff|merge|call|info> [filepath]\n".into()
         )
     );
     assert_eq!(
@@ -138,7 +138,7 @@ fn usage_and_unknown_subcommand() {
     // Optional subcommands appear only when declared, in the Go SDK's order.
     assert_eq!(
         cli(&full(), "", &[]).2,
-        "usage: forge-handler-stub <match|diff|merge|apply-choices|preview|import|export|info> [filepath]\n"
+        "usage: forge-handler-stub <match|diff|merge|apply-choices|preview|import|export|call|info> [filepath]\n"
     );
 }
 
@@ -236,7 +236,7 @@ fn merge() {
 fn info_answers_the_declaration() {
     assert_eq!(
         cli(&Stub::default(), "", &["info"]).1,
-        "{\"id\":\"stub\",\"formats\":[\".stub\"],\"protocol\":\"1.0\"}\n"
+        "{\"id\":\"stub\",\"formats\":[\".stub\"],\"protocol\":\"1.1\"}\n"
     );
     let caps = with(stub_info().capabilities(Capabilities {
         semantic_compare: true,
@@ -244,12 +244,12 @@ fn info_answers_the_declaration() {
     }));
     assert_eq!(
         cli(&caps, "", &["info"]).1,
-        r#"{"id":"stub","formats":[".stub"],"protocol":"1.0","capabilities":{"semanticCompare":true,"semanticMerge":false}}"#.to_string() + "\n"
+        r#"{"id":"stub","formats":[".stub"],"protocol":"1.1","capabilities":{"semanticCompare":true,"semanticMerge":false}}"#.to_string() + "\n"
     );
     let previewing = with(stub_info().preview(fhr::MEDIA_TYPE_GLB));
     assert_eq!(
         cli(&previewing, "", &["info"]).1,
-        r#"{"id":"stub","formats":[".stub"],"protocol":"1.0","preview":"model/gltf-binary"}"#
+        r#"{"id":"stub","formats":[".stub"],"protocol":"1.1","preview":"model/gltf-binary"}"#
             .to_string()
             + "\n"
     );
@@ -476,4 +476,163 @@ fn fhr_wasm_1_refuses_and_survives() {
         let e = decode_response(&call(&Stub::default(), &req)).unwrap_err();
         assert!(e.contains(want), "{e:?} should contain {want:?}");
     }
+}
+
+// ─── the files transport (protocol 1.1) ──────────────────────────────────────
+
+/// A fresh directory for one test's files.
+fn dir(name: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("fhr-files-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn file(d: &std::path::Path, name: &str, content: &str) -> String {
+    let p = d.join(name);
+    std::fs::write(&p, content).unwrap();
+    p.to_str().unwrap().to_string()
+}
+
+fn call_files(h: &dyn Handler, req: serde_json::Value) -> (i32, String) {
+    let (code, out, err) = cli(h, &req.to_string(), &["call"]);
+    assert_eq!(err, "", "call writes nothing to stderr");
+    assert!(
+        out.ends_with('\n') && out.matches('\n').count() == 1,
+        "one line: {out:?}"
+    );
+    (code, out)
+}
+
+#[test]
+fn call_reads_the_files_it_is_given() {
+    let d = dir("diff");
+    let (code, out) = call_files(
+        &Stub::default(),
+        json!({"op": "diff", "files": [file(&d, "base", "old"), file(&d, "head", "new")]}),
+    );
+    assert_eq!(code, 0);
+    // The Go SDK's TestCallDiffReadsTheFilesItIsGiven pins the same line.
+    assert_eq!(
+        out,
+        r#"{"result":{"version":"1.0","format":"stub","changes":[{"path":"a/b","kind":"renamed","label":"b","before":"x","after":"b"}]}}"#.to_string() + "\n"
+    );
+}
+
+#[test]
+fn call_merge_writes_the_result_to_out() {
+    let d = dir("merge");
+    let out_path = d.join("merged");
+    std::fs::write(&out_path, "something much longer than the result").unwrap();
+    let h = Stub {
+        conflicts: vec![SemanticConflict {
+            path: "x".into(),
+            ours: json!(1),
+            theirs: json!(2),
+        }],
+        ..Stub::default()
+    };
+    let (code, out) = call_files(
+        &h,
+        json!({"op": "merge", "files": [file(&d, "b", "B"), file(&d, "o", "OO"), file(&d, "t", "TTT")], "out": out_path}),
+    );
+    assert_eq!(code, 0);
+    assert_eq!(
+        out,
+        r#"{"result":{"conflicts":[{"path":"x","ours":1,"theirs":2}]},"blobs":[6]}"#.to_string()
+            + "\n"
+    );
+    assert_eq!(std::fs::read(&out_path).unwrap(), b"BOOTTT");
+}
+
+#[test]
+fn call_takes_an_empty_path_as_an_empty_blob() {
+    let d = dir("empty");
+    let out_path = d.join("merged");
+    let (code, out) = call_files(
+        &Stub::default(),
+        json!({"op": "merge", "files": ["", file(&d, "o", "O"), ""], "out": out_path}),
+    );
+    assert_eq!((code, out.as_str()), (0, "{\"result\":{},\"blobs\":[1]}\n"));
+    assert_eq!(std::fs::read(&out_path).unwrap(), b"O");
+}
+
+#[test]
+fn call_refusals_match_the_go_sdk() {
+    let d = dir("refuse");
+    let base = file(&d, "base", "old");
+    let gone = d.join("gone").to_str().unwrap().to_string();
+    for (req, want) in [
+        (
+            json!({"op": "merge", "files": [base, base, base]}),
+            r#"merge answers with a file: name where it goes in \"out\""#.to_string(),
+        ),
+        (
+            json!({"op": "diff", "blobs": [3, 3]}),
+            r#"call takes \"files\", not \"blobs\": the bytes stay in the files"#.to_string(),
+        ),
+        (
+            json!({"op": "diff", "files": [base]}),
+            "diff takes 2 blob(s) ([base head]), got 1".to_string(),
+        ),
+        (
+            json!({"op": "bogus"}),
+            r#"unknown call \"bogus\""#.to_string(),
+        ),
+        (
+            json!({"op": "diff", "files": [base, gone]}),
+            format!("reading {gone}: "),
+        ),
+    ] {
+        let (code, out) = call_files(&Stub::default(), req.clone());
+        assert_eq!(code, 1, "{req}");
+        assert!(
+            out.starts_with(&format!("{{\"error\":\"{want}")),
+            "{req}: {out}"
+        );
+    }
+    let (code, out, _) = cli(&Stub::default(), "{", &["call"]);
+    assert!(
+        code == 1 && out.starts_with("{\"error\":\"request: "),
+        "{out}"
+    );
+}
+
+#[test]
+fn call_answers_a_handler_panic() {
+    let d = dir("panic");
+    let (code, out) = call_files(
+        &Stub::default(),
+        json!({"op": "diff", "files": [file(&d, "b", "x"), file(&d, "h", "panic")]}),
+    );
+    assert_eq!(
+        (code, out.as_str()),
+        (1, "{\"error\":\"handler panicked: index out of range\"}\n")
+    );
+}
+
+#[test]
+fn call_info_says_protocol_1_1() {
+    let (code, out) = call_files(&Stub::default(), json!({"op": "info"}));
+    assert_eq!(
+        (code, out.as_str()),
+        (
+            0,
+            "{\"result\":{\"id\":\"stub\",\"formats\":[\".stub\"],\"protocol\":\"1.1\"}}\n"
+        )
+    );
+}
+
+#[test]
+fn fhr_wasm_1_refuses_files() {
+    let req = encode_request(
+        "diff",
+        json!({"files": ["/etc/passwd", "/etc/passwd"]}),
+        &[],
+    );
+    let err = decode_response(&call(&Stub::default(), &req)).unwrap_err();
+    assert_eq!(
+        err,
+        r#"fhr-wasm-1 carries blobs, not "files" or "out": a module has no files"#
+    );
 }

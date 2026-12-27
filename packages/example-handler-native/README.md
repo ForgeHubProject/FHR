@@ -34,6 +34,10 @@ forge-handler-myformat info
 
 Blobs are base64-encoded so the transport stays pure JSON.
 
+This example speaks protocol 1.0 by hand. The Go and Rust SDKs also answer
+`call` (protocol 1.1, SPEC.md §7), which names files instead of sending them as
+base64, so a handler built on an SDK gets it without writing any of this.
+
 ## Files in this skeleton
 
 ```

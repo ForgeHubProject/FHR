@@ -1,6 +1,8 @@
 //! The subprocess protocol (SPEC.md §7): one call per process, the subcommand
 //! in argv[1], the payload as JSON on stdin with base64 blobs, the answer as
-//! JSON on stdout, `{"error": …}` on stderr with exit code 1. Byte for byte
+//! JSON on stdout, `{"error": …}` on stderr with exit code 1. `call` is the
+//! files transport (`files.rs`); the others are protocol 1.0, kept so a host
+//! that predates `call` still works. Byte for byte
 //! what the Go SDK's RunCLI does, so forge cannot tell the languages apart.
 
 use std::io::{Read, Write};
@@ -99,7 +101,7 @@ pub fn run_cli<H: Handler + ?Sized>(
     let Some(sub) = args.first() else {
         let _ = writeln!(
             stderr,
-            "usage: forge-handler-{} <match|diff|merge|{}info> [filepath]",
+            "usage: forge-handler-{} <match|diff|merge|{}call|info> [filepath]",
             info.id,
             optional_usage(&info)
         );
@@ -109,6 +111,13 @@ pub fn run_cli<H: Handler + ?Sized>(
         // A missing path matches nothing — answered, not an error.
         let _ = writeln!(stdout, "{}", args.get(1).is_some_and(|p| h.matches(p)));
         return 0;
+    }
+    if sub == "call" {
+        // The files transport answers on stdout whatever happened (files.rs).
+        let (resp, code) = crate::files::call_files(h, stdin);
+        let _ = stdout.write_all(&resp);
+        let _ = writeln!(stdout);
+        return code;
     }
     let known = [
         "diff",

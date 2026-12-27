@@ -49,14 +49,16 @@ type previewOutput struct {
 type cliError struct{ err error }
 
 // RunCLI is the subprocess protocol: one call per process, the subcommand in
-// args[0], the payload on stdin, the answer on stdout. It returns the process
+// args[0], the payload on stdin, the answer on stdout. `call` is the files
+// transport (files.go); the other subcommands are protocol 1.0, kept so a host
+// that predates `call` still works. It returns the process
 // exit code. Run calls it with the real process streams on native builds; it is
 // exported so the protocol can be exercised in-process (and under GOOS=wasip1,
 // where the wasm tests run it too).
 func RunCLI(h Handler, info Info, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	info = info.withDefaults(h)
 	if len(args) < 1 {
-		fmt.Fprintf(stderr, "usage: %s <match|diff|merge|%s%s%sinfo> [filepath]\n", info.binaryName(), applyUsage(h), previewUsage(info), transcodeUsage(h))
+		fmt.Fprintf(stderr, "usage: %s <match|diff|merge|%s%s%scall|info> [filepath]\n", info.binaryName(), applyUsage(h), previewUsage(info), transcodeUsage(h))
 		return 1
 	}
 
@@ -88,6 +90,12 @@ func RunCLI(h Handler, info Info, args []string, stdin io.Reader, stdout, stderr
 
 	case "info":
 		out = info
+
+	case "call":
+		// The files transport answers on stdout whatever happened (files.go).
+		resp, code := callFiles(h, info, stdin)
+		_, _ = stdout.Write(append(resp, '\n'))
+		return code
 
 	default:
 		fmt.Fprintf(stderr, "unknown subcommand: %s\n", args[0])

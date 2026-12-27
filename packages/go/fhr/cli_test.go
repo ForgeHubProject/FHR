@@ -21,7 +21,9 @@ type stub struct {
 func (s *stub) Match(p string) bool { return strings.HasSuffix(p, ".stub") }
 
 func (s *stub) Diff(base, head Blob) (StructuredDiff, error) {
-	s.gotBase, s.gotHead = base, head
+	// Copied: under the files transport the blobs are mapped files, gone
+	// once the call returns.
+	s.gotBase, s.gotHead = bytes.Clone(base), bytes.Clone(head)
 	if string(head) == "boom" {
 		return StructuredDiff{}, errors.New("parsing head: boom")
 	}
@@ -50,7 +52,7 @@ func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) 
 
 func TestUsageAndUnknownSubcommand(t *testing.T) {
 	code, out, errOut := run(t, &stub{}, "")
-	if code != 1 || out != "" || errOut != "usage: forge-handler-stub <match|diff|merge|info> [filepath]\n" {
+	if code != 1 || out != "" || errOut != "usage: forge-handler-stub <match|diff|merge|call|info> [filepath]\n" {
 		t.Fatalf("no args: code=%d out=%q err=%q", code, out, errOut)
 	}
 	code, _, errOut = run(t, &stub{}, "", "bogus")
@@ -137,14 +139,14 @@ func TestMerge(t *testing.T) {
 
 func TestInfo(t *testing.T) {
 	code, out, _ := run(t, &stub{}, "", "info")
-	if code != 0 || out != `{"id":"stub","formats":[".stub"],"protocol":"1.0"}`+"\n" {
+	if code != 0 || out != `{"id":"stub","formats":[".stub"],"protocol":"1.1"}`+"\n" {
 		t.Fatalf("code=%d out=%q", code, out)
 	}
 
 	var o bytes.Buffer
 	withCaps := Info{ID: "stub", Formats: []string{".stub"}, Capabilities: &Capabilities{SemanticCompare: true}}
 	RunCLI(&stub{}, withCaps, []string{"info"}, strings.NewReader(""), &o, &bytes.Buffer{})
-	want := `{"id":"stub","formats":[".stub"],"protocol":"1.0","capabilities":{"semanticCompare":true,"semanticMerge":false}}` + "\n"
+	want := `{"id":"stub","formats":[".stub"],"protocol":"1.1","capabilities":{"semanticCompare":true,"semanticMerge":false}}` + "\n"
 	if o.String() != want {
 		t.Fatalf("out=%q\nwant %q", o.String(), want)
 	}
@@ -182,11 +184,11 @@ func TestPreview(t *testing.T) {
 	// info and usage advertise preview only for a Previewer — declared from the
 	// implementation, so a stale Info cannot claim one the handler lacks.
 	code, out, _ = run(t, p, "", "info")
-	if code != 0 || out != `{"id":"stub","formats":[".stub"],"protocol":"1.0","preview":"model/gltf-binary"}`+"\n" {
+	if code != 0 || out != `{"id":"stub","formats":[".stub"],"protocol":"1.1","preview":"model/gltf-binary"}`+"\n" {
 		t.Fatalf("info: code=%d out=%q", code, out)
 	}
 	_, _, errOut = run(t, p, "")
-	if errOut != "usage: forge-handler-stub <match|diff|merge|preview|info> [filepath]\n" {
+	if errOut != "usage: forge-handler-stub <match|diff|merge|preview|call|info> [filepath]\n" {
 		t.Fatalf("usage: %q", errOut)
 	}
 	var o bytes.Buffer

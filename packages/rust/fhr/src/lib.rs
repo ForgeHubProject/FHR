@@ -5,7 +5,8 @@
 //!
 //! * the **subprocess protocol** forge runs natively — `match`, `diff`,
 //!   `merge`, `preview`, `apply-choices`, `import`, `export` and `info`, JSON
-//!   over stdin/stdout with base64 blobs — from [`run`] in its `main`;
+//!   over stdin/stdout with base64 blobs, and `call`, the same calls with the
+//!   blobs left in files — from [`run`] in its `main`;
 //! * the **`fhr-wasm-1` module** ForgeHub runs on its server and in browsers —
 //!   the `fhr_alloc` / `fhr_free` / `fhr_call` exports — from [`export_wasm!`].
 //!
@@ -27,6 +28,7 @@
 
 mod call;
 mod cli;
+mod files;
 mod wire;
 
 // Only meaningful in a wasm32 module (its pointers are 32 bits), and only
@@ -40,7 +42,9 @@ pub use cli::{run, run_cli};
 pub use wire::*;
 
 /// The subprocess/wasm protocol revision these entry points speak.
-pub const PROTOCOL_VERSION: &str = "1.0";
+/// 1.1 added the files transport (`call`); a host reads it from `info` to
+/// know the call is there.
+pub const PROTOCOL_VERSION: &str = "1.1";
 
 /// The wasm contract the module exports implement (SPEC.md §7).
 pub const WASM_ABI: &str = "fhr-wasm-1";

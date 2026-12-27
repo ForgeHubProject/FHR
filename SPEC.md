@@ -522,7 +522,7 @@ skipped would read as resolved.
 
 **`forge-handler-<name> info`** *(optional but recommended)*
 ```
-stdout: { "id": "obj", "formats": [".obj"], "protocol": "1.0",
+stdout: { "id": "obj", "formats": [".obj"], "protocol": "1.1",
           "capabilities": { "semanticCompare": true, "semanticMerge": false },
           "preview": "model/gltf-binary" }
 exit:   0 always
@@ -532,7 +532,47 @@ exit:   0 always
 `preview` call produces, and `capabilities.applyChoices` says the handler answers
 `apply-choices`; both appear only for handlers that implement them.
 
-Blobs are base64-encoded to keep the transport pure JSON.
+`protocol` is the revision of this contract the handler speaks. **1.0** is the
+subcommands above, which carry every blob base64-encoded inside one JSON
+message. **1.1** adds `call`, below. A 1.1 handler still answers the 1.0
+subcommands, so a host that predates `call` keeps working. A host uses `call`
+only with a handler whose `info` says 1.1 or later, and the 1.0 subcommands
+otherwise; a missing or unreadable `protocol` is 1.0.
+
+**`forge-handler-<name> call`** *(protocol 1.1: the files transport)*
+```
+stdin:  { "op": "diff",  "files": ["/repo/.git/forge/tmp/base", "/repo/model.glb"] }
+        { "op": "merge", "files": [<base>, <ours>, <theirs>], "out": "/repo/.git/forge/tmp/merged" }
+stdout: { "result": <StructuredDiff> }                                   exit 0
+        { "result": { "conflicts": [ … ] }, "blobs": [<merged length>] } exit 0, the merged file in "out"
+        { "error": "…" }                                                 exit 1
+```
+
+One fhr-wasm-1 call (the table below) whose blobs are files the host names,
+instead of bytes it sends. The request is the fhr-wasm-1 request header with
+`files` in place of `blobs`: the same `op` names (`applyChoices`, not
+`apply-choices`) and the same other fields (`path`, `format`, `take`). The
+answer is the fhr-wasm-1 response header, as one line on stdout whatever
+happened; stderr is for diagnostics only.
+
+- `files` lists the call's input blobs in the table's order, as paths the
+  handler can open. An empty string is an empty blob (the side of a diff that
+  has no such file), so a host needs no file for it.
+- `out` is where a call whose answer carries a blob (`merge`, `preview`,
+  `applyChoices`, `import`, `export`) writes it. The handler creates or replaces
+  the file and gives its length in `blobs`. Such a call without `out` is an
+  error, and a host deletes `out` after any error.
+- The handler never changes the input files. It may map them into memory rather
+  than read them, so the host must not change them until the call returns. The
+  Go SDK maps them privately (an edit in place stays the handler's own) and
+  answers a file that shrank under it with an error; the Rust SDK reads them.
+
+It exists for large files. The 1.0 subcommands make the host hold each file,
+its base64 and the JSON message at once, and the handler the message, the
+decoded strings and the bytes; the host already has the files on disk.
+
+In the 1.0 subcommands blobs are base64-encoded to keep the transport pure JSON.
+`call` sends none.
 
 **WASM: `fhr-wasm-1`, the contract for every language.** A host — ForgeHub's
 server, a browser tab — runs a handler as a WebAssembly module, and every

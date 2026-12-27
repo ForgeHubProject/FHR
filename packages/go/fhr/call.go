@@ -32,6 +32,10 @@ type callRequest struct {
 	Format string `json:"format,omitempty"`
 	// Take is applyChoices' conflict paths to take from theirs.
 	Take []string `json:"take,omitempty"`
+	// Files and Out are the files transport's (files.go): where the blobs
+	// are, and where the answer's blob goes. fhr-wasm-1 has no files.
+	Files []string `json:"files,omitempty"`
+	Out   string   `json:"out,omitempty"`
 }
 
 type callResponse struct {
@@ -53,6 +57,9 @@ func Call(h Handler, info Info, req []byte) (resp []byte) {
 	r, blobs, err := decodeRequest(req)
 	if err != nil {
 		return encodeResponse(callResponse{Error: err.Error()}, nil)
+	}
+	if len(r.Files) > 0 || r.Out != "" {
+		return encodeResponse(callResponse{Error: `fhr-wasm-1 carries blobs, not "files" or "out": a module has no files`}, nil)
 	}
 	result, out, err := dispatch(h, info, r, blobs)
 	if err != nil {

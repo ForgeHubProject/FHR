@@ -19,8 +19,9 @@ package fhr
 import "fmt"
 
 // ProtocolVersion is the subprocess/wasm protocol revision these entry points
-// speak. Info.Protocol defaults to it.
-const ProtocolVersion = "1.0"
+// speak. Info.Protocol defaults to it. 1.1 added the files transport (`call`);
+// a host reads it from info to know the call is there.
+const ProtocolVersion = "1.1"
 
 // Handler is what a format implements. Merge may return an error for formats
 // that have no semantic merge yet; say so in Info.Capabilities as well.
