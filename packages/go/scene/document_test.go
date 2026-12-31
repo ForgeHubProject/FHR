@@ -322,7 +322,10 @@ func TestTheCentroidSumIsTheOneSortWouldGive(t *testing.T) {
 			gotSum, gotN := sortedDistinctSum(verts)
 			runtime.GOMAXPROCS(old)
 			for k := range 3 {
-				if math.Float64bits(gotSum[k]) != math.Float64bits(wantSum[k]) {
+				// Bit for bit, but any NaN for a NaN: WebAssembly leaves a NaN
+				// result's bits open, and V8 picks them by operand order.
+				same := math.Float64bits(gotSum[k]) == math.Float64bits(wantSum[k]) || math.IsNaN(gotSum[k]) && math.IsNaN(wantSum[k])
+				if !same {
 					t.Fatalf("n=%d procs=%d: sum %v, want %v", n, procs, gotSum, wantSum)
 				}
 			}
