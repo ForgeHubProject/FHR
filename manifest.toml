@@ -24,7 +24,7 @@ maintainer  = "ForgeHub Project"
 ".off"  = { handler = "off", build = "b196a39" }
 ".dae"  = { handler = "dae", build = "029e378" }
 ".x3d"  = { handler = "x3d", build = "b196a39" }
-".fbx"  = { handler = "fbx", build = "029e378" }
+".fbx"  = { handler = "fbx", build = "b196a39" }
 ".usd"  = { handler = "usd", build = "029e378" }
 ".usda" = { handler = "usd", build = "029e378" }
 ".usdc" = { handler = "usd", build = "029e378" }
