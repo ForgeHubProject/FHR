@@ -17,12 +17,16 @@ import (
 	"encoding/binary"
 	"fmt"
 	"hash/fnv"
+	"io"
 	"math"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
+	"github.com/forgehubproject/fhr/packages/go/fhr"
 	"github.com/qmuntal/gltf"
 )
 
@@ -320,13 +324,64 @@ func isGLB(blob Blob) bool {
 }
 
 func encodeBlob(doc *gltf.Document, binary bool) ([]byte, error) {
-	var buf bytes.Buffer
-	enc := gltf.NewEncoder(&buf)
-	enc.AsBinary = binary
-	if err := enc.Encode(doc); err != nil {
+	encode := func(w io.Writer) error {
+		enc := gltf.NewEncoder(w)
+		enc.AsBinary = binary
+		return enc.Encode(doc)
+	}
+	data := 0
+	for _, b := range doc.Buffers {
+		data += len(b.Data)
+	}
+	if data < fhr.ScratchMin {
+		var buf bytes.Buffer
+		if err := encode(&buf); err != nil {
+			return nil, err
+		}
+		return buf.Bytes(), nil
+	}
+	// A big model: counted first, then written once into scratch at exactly
+	// that size, rather than grown in a bytes.Buffer beside the buffer it
+	// copies. Counting costs one more JSON encoding; the binary chunk passes
+	// through uncopied.
+	var count countWriter
+	if err := encode(&count); err != nil {
 		return nil, err
 	}
-	return buf.Bytes(), nil
+	if binary && int(count) > maxGLB {
+		return nil, fmt.Errorf("the model is %.1f GB as a GLB, over the 4.3 GB (4 GiB) a GLB can hold", float64(count)/1e9)
+	}
+	out := sliceWriter{b: fhr.Scratch(int(count))}
+	if err := encode(&out); err != nil {
+		return nil, err
+	}
+	if out.n != len(out.b) {
+		return nil, fmt.Errorf("the GLB came out %d bytes, then %d", count, out.n)
+	}
+	return out.b, nil
+}
+
+// maxGLB is the largest GLB: its header states the length in 32 bits, so a
+// longer one would be corrupt. A variable so a test can lower it.
+var maxGLB = math.MaxUint32
+
+// countWriter counts what is written to it.
+type countWriter int
+
+func (c *countWriter) Write(p []byte) (int, error) { *c += countWriter(len(p)); return len(p), nil }
+
+// sliceWriter writes into b, which must be big enough.
+type sliceWriter struct {
+	b []byte
+	n int
+}
+
+func (w *sliceWriter) Write(p []byte) (int, error) {
+	if len(p) > len(w.b)-w.n {
+		return 0, io.ErrShortWrite
+	}
+	w.n += copy(w.b[w.n:], p)
+	return len(p), nil
 }
 
 // Diff produces a hierarchical semantic diff of two glTF/GLB blobs. An empty
@@ -1356,8 +1411,12 @@ func diffPrimitive(ap, bp *gltf.Primitive, a, b meshSide, path string, mats coll
 		emit("bounds", fmtLenVec3(aSize), fmtLenVec3(bSize)+" ("+dominantAxisDelta(aSize, bSize)+")")
 	}
 	if positionChanged {
-		if aC, ok := primitiveCentroid(a.doc, aPos); ok {
-			if bC, ok := primitiveCentroid(b.doc, bPos); ok && !nearEq3(aC, bC) {
+		// One buffer for both sides: a hundred-million-point model's is
+		// 1.3 GB, and the second side need not hold another while the first
+		// waits to be collected.
+		var verts [][3]uint32
+		if aC, ok := centroidInto(&verts, a.doc, aPos); ok {
+			if bC, ok := centroidInto(&verts, b.doc, bPos); ok && !nearEq3(aC, bC) {
 				emit("centroid", fmtLenVec3(aC), fmtLenVec3(bC)+" (moved "+fmtDistance(aC, bC)+")")
 			}
 		}
@@ -1631,6 +1690,13 @@ func primitiveExtent(acc *gltf.Accessor) ([3]float64, bool) {
 // not plain little-endian float32 VEC3: an unreadable buffer, or positions
 // quantized by KHR_mesh_quantization.
 func primitiveCentroid(doc *gltf.Document, acc *gltf.Accessor) ([3]float64, bool) {
+	var verts [][3]uint32
+	return centroidInto(&verts, doc, acc)
+}
+
+// centroidInto is primitiveCentroid working in *buf, which it grows as it
+// needs and leaves for the next call to reuse.
+func centroidInto(buf *[][3]uint32, doc *gltf.Document, acc *gltf.Accessor) ([3]float64, bool) {
 	if acc.Count == 0 || acc.ComponentType != gltf.ComponentFloat || acc.Type != gltf.AccessorVec3 {
 		return [3]float64{}, false
 	}
@@ -1639,7 +1705,11 @@ func primitiveCentroid(doc *gltf.Document, acc *gltf.Accessor) ([3]float64, bool
 		return [3]float64{}, false
 	}
 	const elem = 3 * 4 // VEC3 of float32; glTF buffers are little-endian by spec.
-	verts := make([][3]uint32, acc.Count)
+	if cap(*buf) < acc.Count {
+		*buf = nil // let the old one go before the new one is made
+		*buf = make([][3]uint32, acc.Count)
+	}
+	verts := (*buf)[:acc.Count]
 	for i := range acc.Count {
 		v := data[i*stride:]
 		if len(v) < elem {
@@ -1647,23 +1717,85 @@ func primitiveCentroid(doc *gltf.Document, acc *gltf.Accessor) ([3]float64, bool
 		}
 		verts[i] = [3]uint32{binary.LittleEndian.Uint32(v[0:4]), binary.LittleEndian.Uint32(v[4:8]), binary.LittleEndian.Uint32(v[8:12])}
 	}
-	slices.SortFunc(verts, func(a, b [3]uint32) int {
-		for k := range 3 {
-			if a[k] != b[k] {
-				return cmp.Compare(a[k], b[k])
-			}
-		}
-		return 0
-	})
-	verts = slices.Compact(verts)
-	var sum [3]float64
-	for _, v := range verts {
-		for k := range 3 {
-			sum[k] += float64(math.Float32frombits(v[k]))
+	sum, distinct := sortedDistinctSum(verts)
+	n := float64(distinct)
+	return blenderTranslation([3]float64{sum[0] / n, sum[1] / n, sum[2] / n}), true
+}
+
+// compareVert orders vertices by their bits: x, then y, then z.
+func compareVert(a, b [3]uint32) int {
+	for k := range 3 {
+		if a[k] != b[k] {
+			return cmp.Compare(a[k], b[k])
 		}
 	}
-	n := float64(len(verts))
-	return blenderTranslation([3]float64{sum[0] / n, sum[1] / n, sum[2] / n}), true
+	return 0
+}
+
+// sortedDistinctSum adds up the distinct vertices in compareVert's order, and
+// counts them: what sorting verts, dropping repeats and summing would give, to
+// the bit, since the same values are added in the same order. The sort is cut
+// into a part per processor, sorted at once and then merged as the sum is
+// taken, because on a hundred-million-vertex model one sort was most of the
+// diff's time. verts is left sorted in parts.
+func sortedDistinctSum(verts [][3]uint32) (sum [3]float64, distinct int) {
+	parts := min(runtime.GOMAXPROCS(0), max(1, len(verts)/(1<<16)))
+	chunks := make([][][3]uint32, parts)
+	var wg sync.WaitGroup
+	for i := range parts {
+		chunks[i] = verts[i*len(verts)/parts : (i+1)*len(verts)/parts]
+		wg.Add(1)
+		go func(c [][3]uint32) {
+			defer wg.Done()
+			slices.SortFunc(c, compareVert)
+		}(chunks[i])
+	}
+	wg.Wait()
+	// The merge: a heap of the parts, keyed by each one's next vertex.
+	heap := make([]int, 0, parts)
+	less := func(i, j int) bool { return compareVert(chunks[heap[i]][0], chunks[heap[j]][0]) < 0 }
+	down := func(i int) {
+		for {
+			l, m := 2*i+1, i
+			if l < len(heap) && less(l, m) {
+				m = l
+			}
+			if r := l + 1; r < len(heap) && less(r, m) {
+				m = r
+			}
+			if m == i {
+				return
+			}
+			heap[i], heap[m] = heap[m], heap[i]
+			i = m
+		}
+	}
+	for i, c := range chunks {
+		if len(c) > 0 {
+			heap = append(heap, i)
+		}
+	}
+	for i := len(heap)/2 - 1; i >= 0; i-- {
+		down(i)
+	}
+	var last [3]uint32
+	for len(heap) > 0 {
+		c := heap[0]
+		v := chunks[c][0]
+		if distinct == 0 || v != last {
+			for k := range 3 {
+				sum[k] += float64(math.Float32frombits(v[k]))
+			}
+			distinct++
+			last = v
+		}
+		if chunks[c] = chunks[c][1:]; len(chunks[c]) == 0 {
+			heap[0] = heap[len(heap)-1]
+			heap = heap[:len(heap)-1]
+		}
+		down(0)
+	}
+	return sum, distinct
 }
 
 // ── animations ────────────────────────────────────────────────────────────────

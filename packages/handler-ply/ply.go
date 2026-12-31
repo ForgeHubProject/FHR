@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -165,25 +166,65 @@ func (r *reader) next(typ string) float64 {
 		r.err = fmt.Errorf("PLY body ends early")
 		return 0
 	}
-	b := r.bin[:n]
+	v := valueOf(kindOf(typ), r.bin[:n], r.order)
 	r.bin = r.bin[n:]
+	return v
+}
+
+// kind is a scalar type as valueOf decodes it.
+type kind uint8
+
+const (
+	kInt8 kind = iota
+	kUint8
+	kInt16
+	kUint16
+	kInt32
+	kUint32
+	kFloat32
+	kFloat64
+)
+
+func kindOf(typ string) kind {
 	switch typ {
 	case "char", "int8":
-		return float64(int8(b[0]))
+		return kInt8
 	case "uchar", "uint8":
-		return float64(b[0])
+		return kUint8
 	case "short", "int16":
-		return float64(int16(r.order.Uint16(b)))
+		return kInt16
 	case "ushort", "uint16":
-		return float64(r.order.Uint16(b))
+		return kUint16
 	case "int", "int32":
-		return float64(int32(r.order.Uint32(b)))
+		return kInt32
 	case "uint", "uint32":
-		return float64(r.order.Uint32(b))
+		return kUint32
 	case "float", "float32":
-		return float64(math.Float32frombits(r.order.Uint32(b)))
+		return kFloat32
 	default: // double, float64
-		return math.Float64frombits(r.order.Uint64(b))
+		return kFloat64
+	}
+}
+
+// valueOf decodes one binary scalar of kind k from the front of b.
+func valueOf(k kind, b []byte, order binary.ByteOrder) float64 {
+	switch k {
+	case kInt8:
+		return float64(int8(b[0]))
+	case kUint8:
+		return float64(b[0])
+	case kInt16:
+		return float64(int16(order.Uint16(b)))
+	case kUint16:
+		return float64(order.Uint16(b))
+	case kInt32:
+		return float64(int32(order.Uint32(b)))
+	case kUint32:
+		return float64(order.Uint32(b))
+	case kFloat32:
+		return float64(math.Float32frombits(order.Uint32(b)))
+	default:
+		return math.Float64frombits(order.Uint64(b))
 	}
 }
 
@@ -203,13 +244,10 @@ func decode(blob []byte) (*scene.Model, error) {
 	}
 	r := newReader(h, body)
 	var (
-		pos               [][3]float64
-		nrm               [][3]float64
-		uvs               [][2]float64
-		cols              [][4]float64
-		hasN, hasUV, hasC bool
-		faces             [][]uint32
-		edges             [][2]uint32
+		verts    plyVertices
+		faceIdx  []uint32 // every face's vertex indices, one face after another
+		faceEnds []int    // where each face's indices end in faceIdx
+		edges    [][2]uint32
 	)
 	for _, e := range h.elements {
 		if e.count > r.remaining() {
@@ -217,66 +255,12 @@ func decode(blob []byte) (*scene.Model, error) {
 		}
 		switch e.name {
 		case "vertex":
-			col := map[string]int{}
-			for i, p := range e.props {
-				if !p.list {
-					col[p.name] = i
-				}
+			seg, err := verts.add(r, e)
+			if err != nil {
+				return nil, err
 			}
-			has := func(names ...string) bool {
-				for _, n := range names {
-					if _, ok := col[n]; !ok {
-						return false
-					}
-				}
-				return true
-			}
-			if !has("x", "y", "z") {
-				return nil, fmt.Errorf("vertex element lacks x/y/z")
-			}
-			hasN = has("nx", "ny", "nz")
-			uName, vName := "", ""
-			for _, pair := range [][2]string{{"s", "t"}, {"u", "v"}, {"texture_u", "texture_v"}, {"texture_s", "texture_t"}} {
-				if has(pair[0], pair[1]) {
-					uName, vName, hasUV = pair[0], pair[1], true
-					break
-				}
-			}
-			hasC = has("red", "green", "blue")
-			hasA := has("alpha")
-			colorScale := 1.0 / 255 // uchar colours; float colours are already 0..1
-			if hasC && strings.HasPrefix(e.props[col["red"]].typ, "float") {
-				colorScale = 1
-			}
-			vals := make([]float64, len(e.props))
-			for i := 0; i < e.count; i++ {
-				for j, p := range e.props {
-					if p.list { // a list on a vertex: read and discard
-						n := int(r.next(p.countType))
-						for k := 0; k < n && r.err == nil; k++ {
-							r.next(p.typ)
-						}
-						continue
-					}
-					vals[j] = r.next(p.typ)
-				}
-				if r.err != nil {
-					return nil, r.err
-				}
-				pos = append(pos, [3]float64{vals[col["x"]], vals[col["y"]], vals[col["z"]]})
-				if hasN {
-					nrm = append(nrm, [3]float64{vals[col["nx"]], vals[col["ny"]], vals[col["nz"]]})
-				}
-				if hasUV {
-					uvs = append(uvs, [2]float64{vals[col[uName]], 1 - vals[col[vName]]})
-				}
-				if hasC {
-					c := [4]float64{vals[col["red"]] * colorScale, vals[col["green"]] * colorScale, vals[col["blue"]] * colorScale, 1}
-					if hasA {
-						c[3] = vals[col["alpha"]] * colorScale
-					}
-					cols = append(cols, c)
-				}
+			if err := seg.skip(r); err != nil {
+				return nil, err
 			}
 		case "face":
 			listIdx := -1
@@ -298,12 +282,14 @@ func decode(blob []byte) (*scene.Model, error) {
 					if n < 0 || n > r.remaining() {
 						return nil, fmt.Errorf("face %d has an impossible vertex count %d", i, n)
 					}
-					var f []uint32
 					for k := 0; k < n; k++ {
-						f = append(f, uint32(r.next(p.typ)))
+						v := uint32(r.next(p.typ))
+						if j == listIdx {
+							faceIdx = append(faceIdx, v)
+						}
 					}
 					if j == listIdx {
-						faces = append(faces, f)
+						faceEnds = append(faceEnds, len(faceIdx))
 					}
 				}
 				if r.err != nil {
@@ -362,31 +348,32 @@ func decode(blob []byte) (*scene.Model, error) {
 	if r.err != nil {
 		return nil, r.err
 	}
-	if len(pos) == 0 {
+	nv := verts.Len()
+	if nv == 0 {
 		return &scene.Model{}, nil
 	}
+	consistent := verts.settle()
 
-	base := scene.FlatPrim{MaterialIndex: -1, Positions: pos}
-	if hasN {
-		base.Normals = nrm
-	}
-	if hasUV {
-		base.UVs = uvs
-	}
-	if hasC {
-		base.Colors = cols
-	}
 	obj := &scene.Object{Name: "mesh"}
 	add := func(kind scene.PrimKind, idx []uint32) {
-		p := base
-		p.Kind, p.Indices = kind, idx
-		obj.Prims = append(obj.Prims, &p)
+		obj.Prims = append(obj.Prims, &scene.FlatPrim{Kind: kind, MaterialIndex: -1, Vertices: &verts, Indices: idx})
 	}
 	var tri, line, point []uint32
-	for fi, f := range faces {
+	ntri, start := 0, 0
+	for _, end := range faceEnds {
+		ntri += max(0, end-start-2)
+		start = end
+	}
+	if ntri > 0 {
+		tri = make([]uint32, 0, 3*ntri)
+	}
+	start = 0
+	for fi, end := range faceEnds {
+		f := faceIdx[start:end]
+		start = end
 		for _, i := range f {
-			if int(i) >= len(pos) {
-				return nil, fmt.Errorf("face %d refers to vertex %d of %d", fi, i, len(pos))
+			if int(i) >= nv {
+				return nil, fmt.Errorf("face %d refers to vertex %d of %d", fi, i, nv)
 			}
 		}
 		for k := 1; k+1 < len(f); k++ { // fan-triangulate polygons
@@ -394,14 +381,15 @@ func decode(blob []byte) (*scene.Model, error) {
 		}
 	}
 	for _, e := range edges {
-		if int(e[0]) >= len(pos) || int(e[1]) >= len(pos) {
+		if int(e[0]) >= nv || int(e[1]) >= nv {
 			return nil, fmt.Errorf("edge refers to a vertex out of range")
 		}
 		line = append(line, e[0], e[1])
 	}
-	if len(faces) == 0 && len(edges) == 0 { // a point cloud
-		for i := range pos {
-			point = append(point, uint32(i))
+	if len(faceEnds) == 0 && len(edges) == 0 { // a point cloud
+		point = make([]uint32, nv)
+		for i := range point {
+			point[i] = uint32(i)
 		}
 	}
 	if len(tri) > 0 {
@@ -413,7 +401,215 @@ func decode(blob []byte) (*scene.Model, error) {
 	if len(point) > 0 {
 		add(scene.KindPoints, point)
 	}
+	// Several vertex elements whose attributes differ leave an attribute on
+	// only some vertices: the model cannot be built, as before.
+	if len(obj.Prims) > 0 && !consistent {
+		return nil, fmt.Errorf("object %q: attribute counts disagree with positions", obj.Name)
+	}
 	return &scene.Model{Roots: []*scene.Object{obj}}, nil
+}
+
+// plyVertices is the file's vertices as a scene.VertexStream: where each
+// vertex element's records are and how to read them, never the vertices
+// themselves. A hundred-million-point scan is held as the file it is (mapped,
+// not read), and each vertex is decoded as Model.Document writes it.
+type plyVertices struct {
+	segs []*vertexSegment
+	// The attributes the model has. As ever, normals and colours are the last
+	// vertex element's, and texture coordinates any element's, from the first
+	// that has them on.
+	hasN, hasUV, hasC bool
+}
+
+// vertexSegment is one vertex element.
+type vertexSegment struct {
+	r     reader // at the element's first record
+	count int
+	props []prop
+	// Columns of x, y, z, nx, ny, nz, u, v, red, green, blue, alpha, a missing
+	// name reading column 0, as a map lookup gave.
+	x, y, z, nx, ny, nz, u, v, red, green, blue, alpha int
+	hasN, hasUV, hasC, hasA                            bool // what this element gave
+	colorScale                                         float64
+	// fixed: binary records of one size (no list properties), read in place:
+	// off and kinds are each property's offset in the record, and its type.
+	fixed   bool
+	recSize int
+	off     []int
+	kinds   []kind
+}
+
+// add records a vertex element read from r on, as the slice decoder read it.
+func (vs *plyVertices) add(r *reader, e *element) (*vertexSegment, error) {
+	col := map[string]int{}
+	for i, p := range e.props {
+		if !p.list {
+			col[p.name] = i
+		}
+	}
+	has := func(names ...string) bool {
+		for _, n := range names {
+			if _, ok := col[n]; !ok {
+				return false
+			}
+		}
+		return true
+	}
+	if !has("x", "y", "z") {
+		return nil, fmt.Errorf("vertex element lacks x/y/z")
+	}
+	s := &vertexSegment{r: *r, count: e.count, props: e.props}
+	s.x, s.y, s.z = col["x"], col["y"], col["z"]
+	s.hasN = has("nx", "ny", "nz")
+	s.nx, s.ny, s.nz = col["nx"], col["ny"], col["nz"]
+	uName, vName := "", ""
+	for _, pair := range [][2]string{{"s", "t"}, {"u", "v"}, {"texture_u", "texture_v"}, {"texture_s", "texture_t"}} {
+		if has(pair[0], pair[1]) {
+			uName, vName, vs.hasUV = pair[0], pair[1], true
+			break
+		}
+	}
+	s.u, s.v, s.hasUV = col[uName], col[vName], vs.hasUV
+	s.hasC = has("red", "green", "blue")
+	s.hasA = has("alpha")
+	s.red, s.green, s.blue, s.alpha = col["red"], col["green"], col["blue"], col["alpha"]
+	s.colorScale = 1.0 / 255 // uchar colours; float colours are already 0..1
+	if s.hasC && strings.HasPrefix(e.props[col["red"]].typ, "float") {
+		s.colorScale = 1
+	}
+	vs.hasN, vs.hasC = s.hasN, s.hasC
+	if r.bin != nil || r.order != nil {
+		s.fixed = true
+		for _, p := range e.props {
+			if p.list {
+				s.fixed = false
+				break
+			}
+			s.off = append(s.off, s.recSize)
+			s.kinds = append(s.kinds, kindOf(p.typ))
+			s.recSize += typeSize[p.typ]
+		}
+	}
+	vs.segs = append(vs.segs, s)
+	return s, nil
+}
+
+// skip moves r past the segment's records, reporting what reading them would.
+func (s *vertexSegment) skip(r *reader) error {
+	if s.fixed {
+		if len(r.bin) < s.count*s.recSize {
+			r.err = fmt.Errorf("PLY body ends early")
+			return r.err
+		}
+		r.bin = r.bin[s.count*s.recSize:]
+		return nil
+	}
+	return s.each(r, func(*scene.Vertex) {})
+}
+
+// each reads the segment's records from r, calling f with each vertex.
+func (s *vertexSegment) each(r *reader, f func(*scene.Vertex)) error {
+	vals := make([]float64, len(s.props))
+	var v scene.Vertex
+	if s.fixed {
+		// Only the columns a vertex is built from are decoded.
+		need := []int{s.x, s.y, s.z, s.nx, s.ny, s.nz, s.u, s.v, s.red, s.green, s.blue, s.alpha}
+		slices.Sort(need)
+		need = slices.Compact(need)
+		body := r.bin
+		for i := 0; i < s.count; i++ {
+			rec := body[i*s.recSize:]
+			for _, j := range need {
+				vals[j] = valueOf(s.kinds[j], rec[s.off[j]:], r.order)
+			}
+			s.vertex(vals, &v)
+			f(&v)
+		}
+		return nil
+	}
+	for i := 0; i < s.count; i++ {
+		for j, p := range s.props {
+			if p.list { // a list on a vertex: read and discard
+				n := int(r.next(p.countType))
+				for k := 0; k < n && r.err == nil; k++ {
+					r.next(p.typ)
+				}
+				continue
+			}
+			vals[j] = r.next(p.typ)
+		}
+		if r.err != nil {
+			return r.err
+		}
+		s.vertex(vals, &v)
+		f(&v)
+	}
+	return nil
+}
+
+// vertex builds a vertex from a record's values, as the slice decoder did.
+func (s *vertexSegment) vertex(vals []float64, v *scene.Vertex) {
+	v.Position = [3]float64{vals[s.x], vals[s.y], vals[s.z]}
+	if s.hasN {
+		v.Normal = [3]float64{vals[s.nx], vals[s.ny], vals[s.nz]}
+	}
+	if s.hasUV {
+		v.UV = [2]float64{vals[s.u], 1 - vals[s.v]}
+	}
+	if s.hasC {
+		v.Color = [4]float64{vals[s.red] * s.colorScale, vals[s.green] * s.colorScale, vals[s.blue] * s.colorScale, 1}
+		if s.hasA {
+			v.Color[3] = vals[s.alpha] * s.colorScale
+		}
+	}
+}
+
+// settle decides the attributes the model has, once every vertex element is
+// read, and says whether the vertices agree on them. An attribute the elements
+// call for is the model's when every vertex has it, and not when none does;
+// some vertices having it is the disagreement.
+func (vs *plyVertices) settle() (consistent bool) {
+	consistent = true
+	one := func(want bool, has func(*vertexSegment) bool) bool {
+		if !want {
+			return false
+		}
+		with, all := 0, 0
+		for _, s := range vs.segs {
+			all += s.count
+			if has(s) {
+				with += s.count
+			}
+		}
+		if with > 0 && with < all {
+			consistent = false
+		}
+		return with > 0
+	}
+	vs.hasN = one(vs.hasN, func(s *vertexSegment) bool { return s.hasN })
+	vs.hasUV = one(vs.hasUV, func(s *vertexSegment) bool { return s.hasUV })
+	vs.hasC = one(vs.hasC, func(s *vertexSegment) bool { return s.hasC })
+	return consistent
+}
+
+func (vs *plyVertices) Len() int {
+	n := 0
+	for _, s := range vs.segs {
+		n += s.count
+	}
+	return n
+}
+
+func (vs *plyVertices) Attributes() (normals, uvs, colors bool) { return vs.hasN, vs.hasUV, vs.hasC }
+
+func (vs *plyVertices) Each(f func(*scene.Vertex)) error {
+	for _, s := range vs.segs {
+		r := s.r
+		if err := s.each(&r, f); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // encode writes every primitive in the scene as one little-endian binary PLY:
