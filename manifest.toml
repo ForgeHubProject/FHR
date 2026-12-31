@@ -25,10 +25,10 @@ maintainer  = "ForgeHub Project"
 ".dae"  = { handler = "dae", build = "b196a39" }
 ".x3d"  = { handler = "x3d", build = "b196a39" }
 ".fbx"  = { handler = "fbx", build = "b196a39" }
-".usd"  = { handler = "usd", build = "029e378" }
-".usda" = { handler = "usd", build = "029e378" }
-".usdc" = { handler = "usd", build = "029e378" }
-".usdz" = { handler = "usd", build = "029e378" }
+".usd"  = { handler = "usd", build = "b196a39" }
+".usda" = { handler = "usd", build = "b196a39" }
+".usdc" = { handler = "usd", build = "b196a39" }
+".usdz" = { handler = "usd", build = "b196a39" }
 ".3ds"  = { handler = "3ds", build = "b196a39" }
 ".blend"  = { handler = "blend", build = "029e378" }
 ".amf"  = { handler = "amf", build = "029e378" }
