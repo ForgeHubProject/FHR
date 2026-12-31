@@ -33,7 +33,7 @@ maintainer  = "ForgeHub Project"
 ".blend"  = { handler = "blend", build = "c5de69f" }
 ".amf"  = { handler = "amf", build = "c5de69f" }
 ".wrl"  = { handler = "vrml", build = "029e378" }
-".dxf"  = { handler = "dxf", build = "c5de69f" }
+".dxf"  = { handler = "dxf", build = "029e378" }
 ".svg"  = { handler = "svg", build = "c5de69f" }
 ".wav"  = { handler = "wav", build = "c5de69f" }
 ".geojson" = { handler = "geojson", build = "c5de69f" }
