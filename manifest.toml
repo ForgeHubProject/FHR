@@ -17,7 +17,7 @@ maintainer  = "ForgeHub Project"
 ".glb"  = { handler = "gltf-scene", build = "b196a39" }
 ".csv"  = { handler = "csv", build = "c5de69f" }
 ".ipynb" = { handler = "ipynb", build = "c5de69f" }
-".obj"  = { handler = "obj", build = "029e378" }
+".obj"  = { handler = "obj", build = "b196a39" }
 ".stl"  = { handler = "stl", build = "029e378" }
 ".ply"  = { handler = "ply", build = "b196a39" }
 ".3mf"  = { handler = "3mf", build = "b196a39" }
