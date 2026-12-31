@@ -213,6 +213,8 @@ export function createHeatmap(input: HeatmapInput): Heatmap | null {
         const headMesh = headPrimitives[ordinal];
         const baseMesh = basePrimitives[ordinal];
         if (!headMesh || !baseMesh) continue; // a primitive one side doesn't have
+        // Deviation is a distance to a surface; points have none to measure to.
+        if (!isTriangles(headMesh) || !isTriangles(baseMesh)) continue;
         const geometry = geometryOf(headMesh);
         const baseGeometry = geometryOf(baseMesh);
         if (!geometry || !baseGeometry) continue;
@@ -671,6 +673,11 @@ function allInstancesOf(
     }
   }
   return out;
+}
+
+/** A triangle mesh, the one kind of primitive deviation can be measured on. */
+function isTriangles(object: Object3D): boolean {
+  return (object as { isMesh?: boolean }).isMesh === true;
 }
 
 /**

@@ -19,6 +19,7 @@
 // exercised headlessly.
 
 import type { Object3D } from "three";
+import { isDrawnPrimitive } from "./associations.js";
 
 export type Isolator = {
   /** Show only these subtrees' meshes. An empty list is a no-op. */
@@ -28,7 +29,8 @@ export type Isolator = {
   readonly active: boolean;
 };
 
-const isMesh = (object: Object3D): boolean => (object as { isMesh?: boolean }).isMesh === true;
+// A point cloud's Points are toggled as a mesh is (associations.ts).
+const isMesh = isDrawnPrimitive;
 
 /**
  * An isolator over `root`. Subtrees listed in `skip` are never touched: the

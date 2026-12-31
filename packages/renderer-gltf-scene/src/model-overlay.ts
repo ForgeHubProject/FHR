@@ -44,6 +44,7 @@ import {
   LineBasicMaterial,
   Mesh,
   MeshBasicMaterial,
+  PointsMaterial,
   Vector3,
 } from "three";
 import type { Material, Object3D } from "three";
@@ -787,7 +788,7 @@ function ghostCloneAt(source: Object3D, material: Material): Object3D {
   clone.matrix.copy(source.matrixWorld);
   clone.matrixWorldNeedsUpdate = true;
   for (const mesh of meshesIn(clone)) {
-    (mesh as { material?: Material }).material = material;
+    (mesh as { material?: Material }).material = ghostFor(mesh, material);
     mesh.renderOrder = -1;
   }
   // The clone itself may be the mesh.
@@ -796,6 +797,25 @@ function ghostCloneAt(source: Object3D, material: Material): Object3D {
     clone.renderOrder = -1;
   }
   return clone;
+}
+
+/**
+ * The ghost material for one primitive. A mesh takes the shared one; a point
+ * cloud's Points need a PointsMaterial to draw at all, so they get one in the
+ * ghost's colour and opacity, at their own point size.
+ */
+function ghostFor(primitive: Object3D, ghost: Material): Material {
+  if ((primitive as { isPoints?: boolean }).isPoints !== true) return ghost;
+  const own = (primitive as { material?: PointsMaterial }).material;
+  const shared = ghost as MeshBasicMaterial;
+  return new PointsMaterial({
+    color: shared.color,
+    transparent: true,
+    opacity: shared.opacity,
+    depthWrite: false,
+    size: own?.size ?? 1,
+    sizeAttenuation: own?.sizeAttenuation ?? false,
+  });
 }
 
 /** A two-point line: where a moved node was → where it is now. */

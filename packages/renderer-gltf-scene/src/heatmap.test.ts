@@ -224,6 +224,15 @@ describe("createHeatmap gating", () => {
     expect(createHeatmap({ head, base, geometry: geometryChanges(materialOnly) })).toBeNull();
   });
 
+  // Deviation is a distance to a surface, and a point cloud has none: its
+  // changed POSITION data is not measured, and no heatmap is offered.
+  it("is null for a point cloud, which has no surface to measure against", async () => {
+    const cloud = (lift: number): FixtureSpec => ({ ...hood(lift), mode: 0, noMaterial: true, indices: undefined });
+    const head = await side(cloud(0.12));
+    const base = await side(cloud(0));
+    expect(createHeatmap({ head, base, geometry: geometryChanges(geometryDiff()) })).toBeNull();
+  });
+
   it("is null when the changed mesh has no counterpart node in the previous version", async () => {
     const head = await side(hood(0.12, [{ name: "Hood", mesh: 0 }]));
     const base = await side(hood(0, [{ name: "Bonnet", mesh: 0 }]));

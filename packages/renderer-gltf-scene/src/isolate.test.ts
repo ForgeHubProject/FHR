@@ -2,7 +2,7 @@
 // module runs here against real three.js objects.
 
 import { describe, it, expect } from "vitest";
-import { BoxGeometry, Group, Mesh, MeshBasicMaterial } from "three";
+import { BoxGeometry, BufferGeometry, Group, Mesh, MeshBasicMaterial, Points, PointsMaterial } from "three";
 import { createIsolator } from "./isolate.js";
 
 const mesh = (name: string): Mesh => {
@@ -28,6 +28,21 @@ function scene() {
 }
 
 describe("createIsolator", () => {
+  // A point cloud's Points are what a scan's change is drawn as: isolating one
+  // hides the other meshes and clouds, and clearing brings them back.
+  it("isolates a point cloud as it does a mesh", () => {
+    const root = new Group();
+    const cloud = new Points(new BufferGeometry(), new PointsMaterial());
+    const other = new Points(new BufferGeometry(), new PointsMaterial());
+    const box = new Mesh(new BoxGeometry(), new MeshBasicMaterial());
+    root.add(cloud, other, box);
+    const isolator = createIsolator(root);
+    isolator.isolate([cloud]);
+    expect([cloud.visible, other.visible, box.visible]).toEqual([true, false, false]);
+    isolator.clear();
+    expect([cloud.visible, other.visible, box.visible]).toEqual([true, true, true]);
+  });
+
   it("hides everything except the selected subtree", () => {
     const s = scene();
     const isolator = createIsolator(s.root);
