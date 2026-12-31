@@ -376,7 +376,17 @@ Invariants:
   panel gives carries the ForgeHub page's address, and forge shows the
   finished diff on that page (an iframe of forge's loopback page, whose
   address rides in the URL fragment, so the server never sees forge's
-  one-time token — §6).
+  one-time token — §6). The flag comes right after `--web`, before the
+  revisions and the `--`: after `--`, forge reads every word as a path.
+
+  ```
+  forge diff --web --embed <page> <base>..<head> -- <file>
+  forge show --web --embed <page> <sha> -- <file>
+  ```
+
+  When forge opens the page, the card for the file it names opens on Tier L
+  and frames forge's page; every other card is as it was. The "too large
+  for the server" card gives the same `--embed` command.
 - **Sticky preference.** The chosen mode persists per format (and optionally
   per repo/device); a global "prefer client-side rendering" lives in user
   settings. Toggle usage is itself a signal of where Tier S is too slow.
@@ -390,9 +400,18 @@ Invariants:
   a one-time token path and only to its own loopback host name (DNS
   rebinding refused); it frames for no one by default, and with `--embed` for
   the named page's origin alone (`frame-ancestors`). ForgeHub frames it in a
-  sandboxed iframe (`allow-scripts`), so the two origins stay separate:
-  ForgeHub can neither read the model nor the diff, and forge's ready
-  message names ForgeHub's origin and no other.
+  sandboxed iframe (`allow-scripts allow-same-origin`), so the two origins
+  stay separate: ForgeHub can neither read the model nor the diff, and
+  forge's ready message names ForgeHub's origin and no other.
+  `allow-same-origin` keeps forge's page in its own origin
+  (`127.0.0.1:<port>`); without it the page is the opaque `null` origin, its
+  own module imports and fetches become cross-origin and fail, and its ready
+  message arrives from `null`. It grants nothing towards ForgeHub, whose
+  origin is not forge's. The frame also carries
+  `allow="loopback-network; local-network-access"`, so a browser that asks
+  before a public page frames a loopback one (Chrome's Local Network
+  Access) can ask; where the browser refuses (Safari blocks loopback inside
+  HTTPS), the page links to forge's own tab.
 
 - Renderer bundles and WASM builds ride the **same trust chain as handler
   binaries** (already executed natively today): content-hash builds, hashes
