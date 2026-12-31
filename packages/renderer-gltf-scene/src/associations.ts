@@ -13,13 +13,20 @@
 // so "the objects for node i" is the associated object *plus its descendants*,
 // and "the node for this object" is found by walking up to the first ancestor
 // with a `nodes` key (the raycast-picking direction, used by #45).
+//
+// An entry's value can be undefined. The loader gives a points or lines
+// primitive (and a vertex-coloured or flat-shaded one) a material cloned from
+// the primitive's own, and copies the original's association to the clone; a
+// primitive with no material of its own has a default one that was never
+// associated, so the clone is set to `undefined`. A point cloud, which has no
+// material, is the common case.
 
 import type { Material, Object3D, Texture } from "three";
 
 /** The parts of GLTFLoader's result this module needs (keeps tests light). */
 export type AssociatedGltf = {
   scene: Object3D;
-  parser: { associations: Map<Object3D | Material | Texture, { nodes?: number }> };
+  parser: { associations: Map<Object3D | Material | Texture, { nodes?: number } | undefined> };
 };
 
 const isObject3D = (v: unknown): v is Object3D =>
@@ -32,7 +39,7 @@ const isObject3D = (v: unknown): v is Object3D =>
 export function objectsByNodeIndex(gltf: AssociatedGltf): Map<number, Object3D[]> {
   const out = new Map<number, Object3D[]>();
   for (const [object, record] of gltf.parser.associations) {
-    if (record.nodes === undefined || !isObject3D(object)) continue;
+    if (record?.nodes === undefined || !isObject3D(object)) continue;
     const existing = out.get(record.nodes);
     if (existing) existing.push(object);
     else out.set(record.nodes, [object]);
@@ -54,11 +61,25 @@ export function nodeIndexOfObject(object: Object3D | null, gltf: AssociatedGltf)
   return null;
 }
 
-/** Every Mesh-like object in a subtree (things with geometry and material). */
+/**
+ * Every drawn primitive in a subtree, in the loader's primitive order: a Mesh
+ * for triangles, Points for a point cloud (a scan, often). The loader builds
+ * one object per primitive whatever its mode, so a diff's primitive ordinal
+ * indexes this list.
+ *
+ * glTF lines are left out: the overlay draws its motion vectors as Lines, and
+ * those are not part of the model.
+ */
 export function meshesIn(root: Object3D): Object3D[] {
   const out: Object3D[] = [];
   root.traverse((object) => {
-    if ((object as { isMesh?: boolean; isPoints?: boolean; isLine?: boolean }).isMesh === true) out.push(object);
+    if (isDrawnPrimitive(object)) out.push(object);
   });
   return out;
+}
+
+/** A Mesh or Points the loader built for a primitive (see meshesIn). */
+export function isDrawnPrimitive(object: Object3D): boolean {
+  const o = object as { isMesh?: boolean; isPoints?: boolean };
+  return o.isMesh === true || o.isPoints === true;
 }

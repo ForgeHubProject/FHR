@@ -203,6 +203,21 @@ describe("tinting the head model", () => {
 });
 
 describe("removed geometry, drawn from the base file", () => {
+  // A removed point cloud is ghosted as points: the shared ghost material is a
+  // mesh material, which a Points object can't draw with.
+  it("ghosts a removed point cloud as points, in the removed colour", async () => {
+    const points: Partial<FixtureSpec> = { mode: 0, noMaterial: true };
+    const head = await side({ ...points, nodes: [{ name: "Keep", mesh: 0 }] });
+    const base = await side({ ...points, nodes: [{ name: "Keep", mesh: 0 }, { name: "Gone", mesh: 0, translation: [4, 0, 0] }] });
+    const overlay = buildOverlay({ head, base, changes: [change("Gone", "removed")] });
+    expect(overlay.stats.removedGhosts).toBe(1);
+    const ghost = meshesIn(overlay.removedGroup!.children[0]!)[0]!;
+    const material = materialOf(ghost) as unknown as { isPointsMaterial?: boolean; color: Color; transparent: boolean };
+    expect(material.isPointsMaterial).toBe(true);
+    expect(material.color.getHex()).toBe(KIND_COLOR["removed"]);
+    expect(material.transparent).toBe(true);
+  });
+
   it("ghosts a removed node at its base transform, in the removed colour", async () => {
     const head = await side({ nodes: [{ name: "Hood", mesh: 0 }] });
     const base = await side({
@@ -664,6 +679,18 @@ describe("meshes and materials, painted through the geometry that carries them",
     // Trim is on one primitive of three: the trim lights up, not the whole part.
     expect(overlay.stats.tinted).toBe(1);
     expect(overlay.objectsByChangePath.get("materials/Trim")).toHaveLength(1);
+  });
+
+  // A scanned point cloud: points, no material. Its mesh change painted
+  // nothing before: buildOverlay threw "reading 'nodes'" on the loader's
+  // undefined association for the points' material (associations.ts).
+  it("paints a point cloud's changed mesh", async () => {
+    const cloud: FixtureSpec = { mode: 0, noMaterial: true, meshName: "Mesh_000", nodes: [{ name: "Cloud_000", mesh: 0 }] };
+    const head = await side(cloud);
+    const base = await side(cloud);
+    const overlay = buildOverlay({ head, base, changes: [], meshes: [entity("Mesh_000", "modified", [0])] });
+    expect(overlay.stats.tinted).toBe(1);
+    expect(overlay.objectsByChangePath.get("meshes/Mesh_000")).toHaveLength(1);
   });
 
   it("narrows a mesh change to the primitive ordinal it names", async () => {

@@ -28,6 +28,23 @@ async function objectsFor(
 }
 
 describe("objectsByNodeIndex", () => {
+  // A point cloud: points, no material. The loader gives each such primitive a
+  // PointsMaterial and associates it with what the primitive's (default,
+  // never-associated) material had: undefined. Reading .nodes of that was the
+  // "Cannot read properties of undefined (reading 'nodes')" the 3D view showed.
+  it("maps a point cloud's nodes, past the loader's undefined records", async () => {
+    const { gltf } = await load({
+      mode: 0,
+      noMaterial: true,
+      nodes: [{ name: "Cloud_000", mesh: 0 }, { name: "Cloud_001", mesh: 0 }],
+    });
+    expect([...gltf.parser.associations.values()]).toContain(undefined);
+    const byIndex = objectsByNodeIndex(gltf);
+    expect([...byIndex.keys()].sort()).toEqual([0, 1]);
+    expect(byIndex.get(0)![0]!.name).toBe("Cloud_000");
+    expect((byIndex.get(0)![0] as { isPoints?: boolean }).isPoints).toBe(true);
+  });
+
   it("maps every glTF node index to the object built for it", async () => {
     const { gltf } = await load({
       nodes: [{ name: "Hood", mesh: 0 }, { name: "Rig", children: [2] }, { name: "Bone", mesh: 0 }],

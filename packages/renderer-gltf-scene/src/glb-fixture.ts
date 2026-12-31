@@ -37,6 +37,10 @@ export type FixtureSpec = {
    * using this material" from "paint the node containing one of them".
    */
   primitiveMaterials?: number[];
+  /** The primitives' mode: 0 draws points, as a point cloud does. Default: triangles. */
+  mode?: number;
+  /** The primitives carry no material, as a scanned point cloud's don't. */
+  noMaterial?: boolean;
   extensionsRequired?: string[];
   extensionsUsed?: string[];
   /** Point buffer 0 at a sibling file instead of embedding it. */
@@ -87,7 +91,8 @@ export function buildGltf(spec: FixtureSpec = {}): Fixture {
   const primitives = Array.from({ length: primitiveCount }, (_, i) => ({
     attributes: { POSITION: 0 },
     ...(indexData ? { indices: 1 } : {}),
-    material: spec.primitiveMaterials?.[i] ?? 0,
+    ...(spec.noMaterial ? {} : { material: spec.primitiveMaterials?.[i] ?? 0 }),
+    ...(spec.mode !== undefined ? { mode: spec.mode } : {}),
   }));
   const materialNames = spec.materialNames ?? ["Mat"];
 
