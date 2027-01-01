@@ -51,6 +51,10 @@ type FlatPrim struct {
 	Normals   [][3]float64
 	UVs       [][2]float64
 	Colors    [][4]float64
+	// Vertices, when set, is the per-vertex data instead of the four slices
+	// above, which are then nil: a decoder's way to hand Model.Document a big
+	// model without holding it as float64 (see VertexStream).
+	Vertices VertexStream
 	// Indices into the vertex arrays: triples for triangles (already
 	// re-wound when the node's transform mirrors, so the front face is still
 	// the front), pairs for lines, singles for points.
