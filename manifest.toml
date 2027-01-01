@@ -410,7 +410,7 @@ maintainer  = "ForgeHub Project"
 "gltf-scene" = { max-bytes = 33554432 }   # 32 MiB: diff 3.1 s, merge 4.1 s, 276 MiB
 "csv"        = { max-bytes = 16777216 }   # 16 MiB: 4.6 s, 378 MiB at 22 MiB
 "off"        = { max-bytes = 12582912 }   # 12 MiB: 4.1 s at 14.7 MiB
-"ply"        = { max-bytes = 8388608 }    # 8 MiB: 2.8 s at 7.3 MiB, 5.2 s at 14.7
+"ply"        = { max-bytes = 12582912 }   # 12 MiB: 3.5 s, 137 MiB at 11 MiB; 4.7 s at 14.7
 "ipynb"      = { max-bytes = 8388608 }    # 8 MiB: 3.5 s at 8.9 MiB
 "obj"        = { max-bytes = 6291456 }    # 6 MiB: 3.8 s, 264 MiB at 7.2 MiB
 "json"       = { max-bytes = 4194304 }    # 4 MiB: 4.0 s at 4.5 MiB

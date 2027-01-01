@@ -409,10 +409,11 @@ func decode(blob []byte) (*scene.Model, error) {
 	return &scene.Model{Roots: []*scene.Object{obj}}, nil
 }
 
-// plyVertices is the file's vertices as a scene.VertexStream: where each
-// vertex element's records are and how to read them, never the vertices
-// themselves. A hundred-million-point scan is held as the file it is (mapped,
-// not read), and each vertex is decoded as Model.Document writes it.
+// plyVertices is the file's vertices as a scene.VertexStream. A binary
+// element is where its records are and how to read them, never the vertices
+// themselves: a hundred-million-point scan is held as the file it is (mapped,
+// not read), and each vertex is decoded as Model.Document writes it. Text has
+// to be parsed to be read past, so an ASCII element keeps the numbers it gave.
 type plyVertices struct {
 	segs []*vertexSegment
 	// The attributes the model has. As ever, normals and colours are the last
@@ -423,7 +424,7 @@ type plyVertices struct {
 
 // vertexSegment is one vertex element.
 type vertexSegment struct {
-	r     reader // at the element's first record
+	r     reader // at the element's first record, if read in place
 	count int
 	props []prop
 	// Columns of x, y, z, nx, ny, nz, u, v, red, green, blue, alpha, a missing
@@ -431,12 +432,18 @@ type vertexSegment struct {
 	x, y, z, nx, ny, nz, u, v, red, green, blue, alpha int
 	hasN, hasUV, hasC, hasA                            bool // what this element gave
 	colorScale                                         float64
+	// need is the columns a vertex is built from, sorted and distinct.
+	need []int
 	// fixed: binary records of one size (no list properties), read in place:
 	// off and kinds are each property's offset in the record, and its type.
 	fixed   bool
 	recSize int
 	off     []int
 	kinds   []kind
+	// vals: the need columns of every record, one record after another, for
+	// records that can't be read in place (ASCII, or a list on a vertex). They
+	// are parsed once, as the element is read, and kept as numbers.
+	vals []float64
 }
 
 // add records a vertex element read from r on, as the slice decoder read it.
@@ -478,6 +485,9 @@ func (vs *plyVertices) add(r *reader, e *element) (*vertexSegment, error) {
 		s.colorScale = 1
 	}
 	vs.hasN, vs.hasC = s.hasN, s.hasC
+	s.need = []int{s.x, s.y, s.z, s.nx, s.ny, s.nz, s.u, s.v, s.red, s.green, s.blue, s.alpha}
+	slices.Sort(s.need)
+	s.need = slices.Compact(s.need)
 	if r.bin != nil || r.order != nil {
 		s.fixed = true
 		for _, p := range e.props {
@@ -495,6 +505,8 @@ func (vs *plyVertices) add(r *reader, e *element) (*vertexSegment, error) {
 }
 
 // skip moves r past the segment's records, reporting what reading them would.
+// Records that can't be read in place are read here, once, and their need
+// columns kept for each.
 func (s *vertexSegment) skip(r *reader) error {
 	if s.fixed {
 		if len(r.bin) < s.count*s.recSize {
@@ -504,29 +516,11 @@ func (s *vertexSegment) skip(r *reader) error {
 		r.bin = r.bin[s.count*s.recSize:]
 		return nil
 	}
-	return s.each(r, func(*scene.Vertex) {})
-}
-
-// each reads the segment's records from r, calling f with each vertex.
-func (s *vertexSegment) each(r *reader, f func(*scene.Vertex)) error {
+	// Each record takes at least a value per property, so the body holds
+	// no more records than this whatever the count claims.
+	n := min(s.count, r.remaining()/len(s.props))
+	s.vals = make([]float64, 0, n*len(s.need))
 	vals := make([]float64, len(s.props))
-	var v scene.Vertex
-	if s.fixed {
-		// Only the columns a vertex is built from are decoded.
-		need := []int{s.x, s.y, s.z, s.nx, s.ny, s.nz, s.u, s.v, s.red, s.green, s.blue, s.alpha}
-		slices.Sort(need)
-		need = slices.Compact(need)
-		body := r.bin
-		for i := 0; i < s.count; i++ {
-			rec := body[i*s.recSize:]
-			for _, j := range need {
-				vals[j] = valueOf(s.kinds[j], rec[s.off[j]:], r.order)
-			}
-			s.vertex(vals, &v)
-			f(&v)
-		}
-		return nil
-	}
 	for i := 0; i < s.count; i++ {
 		for j, p := range s.props {
 			if p.list { // a list on a vertex: read and discard
@@ -540,6 +534,37 @@ func (s *vertexSegment) each(r *reader, f func(*scene.Vertex)) error {
 		}
 		if r.err != nil {
 			return r.err
+		}
+		for _, j := range s.need {
+			s.vals = append(s.vals, vals[j])
+		}
+	}
+	s.r = reader{} // nothing is read from the body again
+	return nil
+}
+
+// each calls f with each of the segment's vertices.
+func (s *vertexSegment) each(r *reader, f func(*scene.Vertex)) error {
+	vals := make([]float64, len(s.props))
+	var v scene.Vertex
+	if s.fixed {
+		// Only the columns a vertex is built from are decoded.
+		body := r.bin
+		for i := 0; i < s.count; i++ {
+			rec := body[i*s.recSize:]
+			for _, j := range s.need {
+				vals[j] = valueOf(s.kinds[j], rec[s.off[j]:], r.order)
+			}
+			s.vertex(vals, &v)
+			f(&v)
+		}
+		return nil
+	}
+	k := len(s.need)
+	for i := 0; i < s.count; i++ {
+		rec := s.vals[i*k : (i+1)*k]
+		for c, j := range s.need {
+			vals[j] = rec[c]
 		}
 		s.vertex(vals, &v)
 		f(&v)

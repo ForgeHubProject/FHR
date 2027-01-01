@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -249,5 +250,32 @@ func TestHostileInputDecodesAsTheSliceDecoderDid(t *testing.T) {
 			}
 			try(b)
 		}
+	}
+}
+
+// A text vertex element is parsed once and its numbers kept, in room made for
+// the records the body can hold, not the count it claims: twelve properties a
+// vertex and a count as large as the body's tokens hold a twelfth of them.
+func TestATextBodyTooShortForItsCountIsNotMadeRoomFor(t *testing.T) {
+	const tokens = 1 << 20
+	var hdr strings.Builder
+	fmt.Fprintf(&hdr, "ply\nformat ascii 1.0\nelement vertex %d\n", tokens)
+	for _, p := range []string{"x", "y", "z", "nx", "ny", "nz", "s", "t", "red", "green", "blue", "alpha"} {
+		hdr.WriteString("property float " + p + "\n")
+	}
+	hdr.WriteString("end_header\n")
+	blob := append([]byte(hdr.String()), bytes.Repeat([]byte("0 "), tokens)...)
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	_, err := decode(blob)
+	runtime.ReadMemStats(&after)
+	if err == nil || !strings.Contains(err.Error(), "ends early") {
+		t.Fatalf("err = %v, want the body ending early", err)
+	}
+	// Splitting the body takes about 18 bytes a token and the numbers a
+	// twelfth of 96; room for the count claimed would be 96 more.
+	if got := after.TotalAlloc - before.TotalAlloc; got > 48*tokens {
+		t.Fatalf("decoding allocated %d MiB for a %d MiB body", got>>20, len(blob)>>20)
 	}
 }

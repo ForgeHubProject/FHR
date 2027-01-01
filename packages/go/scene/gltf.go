@@ -1737,9 +1737,24 @@ func compareVert(a, b [3]uint32) int {
 // the bit, since the same values are added in the same order. The sort is cut
 // into a part per processor, sorted at once and then merged as the sum is
 // taken, because on a hundred-million-vertex model one sort was most of the
-// diff's time. verts is left sorted in parts.
+// diff's time. verts is left sorted, in parts when there were several.
 func sortedDistinctSum(verts [][3]uint32) (sum [3]float64, distinct int) {
 	parts := min(runtime.GOMAXPROCS(0), max(1, len(verts)/(1<<16)))
+	if parts == 1 {
+		// A small primitive, or one processor (as under wasm): one sort and
+		// a scan, with no goroutine or merge to pay for on each of a model's
+		// thousands of primitives.
+		slices.SortFunc(verts, compareVert)
+		for i, v := range verts {
+			if i == 0 || v != verts[i-1] {
+				for k := range 3 {
+					sum[k] += float64(math.Float32frombits(v[k]))
+				}
+				distinct++
+			}
+		}
+		return sum, distinct
+	}
 	chunks := make([][][3]uint32, parts)
 	var wg sync.WaitGroup
 	for i := range parts {
