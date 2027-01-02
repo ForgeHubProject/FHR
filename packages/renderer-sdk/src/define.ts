@@ -1,4 +1,4 @@
-import type { MountProps, RendererBundle, RendererInstance, RendererMode } from "@fhr/types";
+import type { MountProps, RendererBundle, RendererInstance, RendererMode, RendererView } from "@fhr/types";
 import { renderSourceView } from "./source.js";
 
 /** Optional teardown returned by a render pass. */
@@ -57,6 +57,15 @@ export type DefineRendererOptions = {
    * `render`, which always has a diff to draw.
    */
   modes?: RendererMode[];
+  /**
+   * The views this bundle offers, in picker order (#88). Published on the
+   * bundle so a host can draw one picker from declarations alone, and opened
+   * with `MountProps.view`: the bundle renders there instead of on its default,
+   * and reports the viewer's own switches back with a `view` event. Absent
+   * means the bundle declares nothing beyond itself — exactly the bundles this
+   * feature must not disturb.
+   */
+  views?: readonly RendererView[];
 };
 
 /**
@@ -74,6 +83,7 @@ export function defineRenderer(opts: DefineRendererOptions): RendererBundle {
     extensions: opts.extensions,
     build: opts.build,
     ...(modes ? { modes } : {}),
+    ...(opts.views ? { views: [...opts.views] } : {}),
     mount(el: HTMLElement, props: MountProps): RendererInstance {
       let cleanup: RenderCleanup;
       // The props the visible DOM was last built or patched for — what an

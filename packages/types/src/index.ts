@@ -196,6 +196,8 @@ export type RendererBlobs = {
 /** Events a renderer emits back to its host. */
 export type RendererEvent =
   | { type: "select"; changePath: string | null }
+  /** The viewer switched to the declared view whose id is `id` (#88). */
+  | { type: "view"; id: string }
   /** A merge resolution the renderer produced, as a base64-encoded blob. */
   | { type: "resolved"; blobBase64: string }
   | { type: "error"; message: string };
@@ -206,6 +208,17 @@ export type MountProps = {
   diff?: StructuredDiff;
   /** Raw blob references, served same-origin by the consumer. */
   blobs?: RendererBlobs;
+  /**
+   * The view to open in: the `id` of one of the bundle's declared
+   * `RendererView`s (#88). The inbound half of the view round trip whose
+   * outbound half is `RendererEvent.view`: a host remembering the user's choice
+   * per format pushes it back in here, and the renderer opens there instead of
+   * on its own default. Undefined means "no remembered choice" — the renderer
+   * opens on whatever its default is. A view id the bundle does not declare is
+   * ignored, the same way an unknown `view` URL falls back: the bundle opens on
+   * its default rather than an empty panel.
+   */
+  view?: string;
   /**
    * The same sides as `blobs`, converted by the handler's optional `preview`
    * call (SPEC.md §7) into what a browser can draw — for the 3D family, a GLB
@@ -252,6 +265,35 @@ export type RendererInstance = {
   unmount(): void;
 };
 
+/**
+ * One view a renderer bundle offers of a format (#88) — one position on the
+ * picker a host draws from what the bundle declares. Views that share the
+ * loaded model, camera and selection stay inside one bundle (a separate bundle
+ * per 3D view would reload three.js and the model on every switch, and lose
+ * the camera and the selection); genuinely different views are sibling
+ * renderers, each declaring its own.
+ *
+ * The ids are the renderer's own vocabulary — there is no fixed ladder at the
+ * contract level, because the ladder's rungs are format-shaped (SPEC-RENDERING
+ * §2e's presentations are one renderer's answer). A host only ever echoes ids
+ * back.
+ */
+export type RendererView = {
+  /** Opaque to the host; stable across builds of the same renderer. */
+  readonly id: string;
+  /** What the picker shows. The renderer's own wording, untranslated. */
+  readonly label: string;
+  /**
+   * What this view needs, in SPEC-RENDERING §2e's vocabulary, so a host can
+   * grey a view whose inputs are missing instead of mounting it to a banner:
+   * "both" — both revisions resident (overlay, side-by-side, deviation);
+   * "single" — the current revision alone (the structural view, the image);
+   * "frame" — both revisions in one shared coordinate frame.
+   * Absent means "single": the safe reading of an undeclared need.
+   */
+  readonly needs?: "both" | "single" | "frame";
+};
+
 /** The default export of every built renderer.js bundle. */
 export interface RendererBundle {
   /** Contract version this bundle targets. Bump on breaking mount() changes. */
@@ -270,5 +312,18 @@ export interface RendererBundle {
    * an empty panel.
    */
   readonly modes?: readonly RendererMode[];
+  /**
+   * The views this bundle offers, in picker order (#88). Each is one way to
+   * show the format that the bundle can open on demand — `MountProps.view`
+   * names one, and `RendererEvent.view` reports the viewer switching. Absent
+   * means the bundle declares nothing beyond itself: it renders one picture
+   * whatever the host asks, and a host that predates the field loses nothing.
+   * A view a host cannot honour (its inputs are missing, or its id is unknown
+   * to this build) is simply not opened; the bundle's own default stands.
+   *
+   * This is additive — `fhrVersion` stays 1, and the picker entries are the
+   * only observable difference for a host that reads it.
+   */
+  readonly views?: readonly RendererView[];
   mount(el: HTMLElement, props: MountProps): RendererInstance;
 }
