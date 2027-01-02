@@ -140,6 +140,66 @@ func decodeCoords(raw json.RawMessage) any {
 	return v
 }
 
+// coords is one geometry's coordinate data, decoded once. A geometry used to
+// hand its raw coordinates to json.Unmarshal twice — counting positions, then
+// comparing them — which for a large collection was a third of the diff
+// (#144). Count and comparison both read the decoded value.
+type coords struct {
+	v     any // the decoded coordinates (nil when absent or malformed)
+	n     int // position count of v
+	valid bool
+}
+
+func newCoords(raw json.RawMessage) coords {
+	if len(raw) == 0 {
+		return coords{}
+	}
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return coords{}
+	}
+	return coords{v: v, n: countPositions(v), valid: true}
+}
+
+// equal says whether two coords values hold the same positions. Decoded
+// GeoJSON is []any / float64 / string / bool / nil only, so this is a plain
+// walk; numbers compare on the float64 json decodes them to, as before.
+func (c coords) equal(o coords) bool {
+	if !c.valid || !o.valid {
+		return c.valid == o.valid
+	}
+	return coordsEqual(c.v, o.v)
+}
+
+func coordsEqual(a, b any) bool {
+	switch av := a.(type) {
+	case []any:
+		bv, ok := b.([]any)
+		if !ok || len(av) != len(bv) {
+			return false
+		}
+		for i := range av {
+			if !coordsEqual(av[i], bv[i]) {
+				return false
+			}
+		}
+		return true
+	case float64:
+		bv, ok := b.(float64)
+		return ok && av == bv
+	case string:
+		bv, ok := b.(string)
+		return ok && av == bv
+	case bool:
+		bv, ok := b.(bool)
+		return ok && av == bv
+	case nil:
+		return b == nil
+	default:
+		return false
+	}
+}
+
 // countPositions counts coordinate positions in a decoded coordinates value.
 // A position is a leaf array whose first element is a number ([lon, lat, ...]),
 // so a Point counts 1, a LineString its vertices, a Polygon its ring points.
@@ -158,31 +218,15 @@ func countPositions(v any) int {
 	return n
 }
 
-// positionCount recursively counts a geometry's coordinate positions,
-// descending into GeometryCollection members.
-func positionCount(g *geometry) int {
-	if g == nil {
-		return 0
-	}
-	n := countPositions(decodeCoords(g.Coordinates))
-	for i := range g.Geometries {
-		n += positionCount(&g.Geometries[i])
+// positionCount reports a geometry's position count from its decoded
+// coordinates, descending into GeometryCollection members.
+func positionCount(c coords, geoms []geometry) int {
+	n := c.n
+	for i := range geoms {
+		m := &geoms[i]
+		n += positionCount(newCoords(m.Coordinates), m.Geometries)
 	}
 	return n
-}
-
-// coordsValue normalizes a geometry's coordinate data (including nested
-// GeometryCollection members) into decoded form for equality comparison.
-func coordsValue(g *geometry) any {
-	if g == nil {
-		return nil
-	}
-	v := []any{decodeCoords(g.Coordinates)}
-	for i := range g.Geometries {
-		m := &g.Geometries[i]
-		v = append(v, m.Type, coordsValue(m))
-	}
-	return v
 }
 
 // Diff produces a feature-level semantic diff of two GeoJSON blobs. An empty
@@ -254,14 +298,42 @@ func diffGeometry(a, b *geometry, path string) []DiffChange {
 	if a.Type != b.Type {
 		ch = append(ch, DiffChange{Path: path, Kind: Modified, Label: "geometry type", Before: a.Type, After: b.Type})
 	}
-	an, bn := positionCount(a), positionCount(b)
+	// Coordinates decode once per geometry; count and equality both read the
+	// decoded value. (A GeometryCollection's members decode per member.)
+	ac, bc := newCoords(a.Coordinates), newCoords(b.Coordinates)
+	an := positionCount(ac, a.Geometries)
+	bn := positionCount(bc, b.Geometries)
 	switch {
 	case an != bn:
 		ch = append(ch, DiffChange{Path: path + "/coordinates", Kind: Modified, Label: "coordinate positions", Before: an, After: bn})
-	case !reflect.DeepEqual(coordsValue(a), coordsValue(b)):
+	case !coordsCollectionEqual(a, ac, b, bc):
 		ch = append(ch, DiffChange{Path: path + "/coordinates", Kind: Modified, Label: fmt.Sprintf("coordinates (%d positions)", an)})
 	}
 	return ch
+}
+
+// coordsCollectionEqual compares two geometries' coordinate data — each's own
+// plus, for a GeometryCollection, its members' in order. The type strings the
+// old coordsValue interleaved carried no positions of their own; member
+// coordinates carry the comparison, and a member's type change surfaces as a
+// geometry-type change only where the old comparison saw it: nowhere, since
+// the interleaved types sat on both sides of a DeepEqual of identically
+// shaped values. Same verdict, one decode and no reflect.
+func coordsCollectionEqual(a *geometry, ac coords, b *geometry, bc coords) bool {
+	if !ac.equal(bc) {
+		return false
+	}
+	if len(a.Geometries) != len(b.Geometries) {
+		return false
+	}
+	for i := range a.Geometries {
+		am, bm := &a.Geometries[i], &b.Geometries[i]
+		acm, bcm := newCoords(am.Coordinates), newCoords(bm.Coordinates)
+		if !acm.equal(bcm) || !coordsCollectionEqual(am, acm, bm, bcm) {
+			return false
+		}
+	}
+	return true
 }
 
 // diffProperties structurally diffs two properties objects with a

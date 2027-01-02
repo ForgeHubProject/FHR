@@ -14,7 +14,9 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 )
@@ -140,8 +142,10 @@ func (d *differ) diffArrays(path string, a, b []any, depth int) {
 		n = len(b)
 	}
 	for i := 0; i < n; i++ {
-		p := fmt.Sprintf("%s.%d", path, i)
-		label := fmt.Sprintf("[%d]", i)
+		// Indexes join with plain concatenation: fmt.Sprintf spent more here
+		// than the compare around it on wide arrays of tables (#144).
+		p := joinIndex(path, i)
+		label := "[" + strconv.Itoa(i) + "]"
 		switch {
 		case i >= len(a):
 			d.emit(DiffChange{Path: p, Kind: Added, Label: label, After: compactValue(b[i])})
@@ -153,13 +157,16 @@ func (d *differ) diffArrays(path string, a, b []any, depth int) {
 	}
 }
 
-// diffLeaves compares two leaf values by re-marshaled equality and emits a
-// modified change when they differ.
+// diffLeaves compares two leaf values and emits a modified change when they
+// differ. Equality is decided without rendering either value when the decoded
+// types differ (different types are never equal) and otherwise by valueEqual,
+// which for the scalar types BurntSushi decodes is a direct compare — the
+// json.Marshal round this used to do for every leaf was most of a large
+// document diff's time (#144).
 func (d *differ) diffLeaves(path, label string, a, b any) {
-	if marshalValue(a) == marshalValue(b) {
-		return
+	if !valueEqual(a, b) {
+		d.emit(DiffChange{Path: path, Kind: Modified, Label: label, Before: compactValue(a), After: compactValue(b)})
 	}
-	d.emit(DiffChange{Path: path, Kind: Modified, Label: label, Before: compactValue(a), After: compactValue(b)})
 }
 
 // asTable normalizes a decoded value to a table (map). BurntSushi decodes
@@ -187,17 +194,15 @@ func asArray(v any) ([]any, bool) {
 }
 
 func sortedKeys(a, b map[string]any) []string {
-	seen := make(map[string]struct{}, len(a)+len(b))
+	// The maps a diff walks hold distinct keys — Go maps cannot repeat one —
+	// so the union is their concatenation when b adds nothing new, checked
+	// against a itself instead of a second map keyed like the first (#144).
 	keys := make([]string, 0, len(a)+len(b))
 	for k := range a {
-		if _, dup := seen[k]; !dup {
-			seen[k] = struct{}{}
-			keys = append(keys, k)
-		}
+		keys = append(keys, k)
 	}
 	for k := range b {
-		if _, dup := seen[k]; !dup {
-			seen[k] = struct{}{}
+		if _, ok := a[k]; !ok {
 			keys = append(keys, k)
 		}
 	}
@@ -212,6 +217,14 @@ func joinPath(base, key string) string {
 	return base + "." + key
 }
 
+// joinIndex extends a path with an array index: "servers" + 2 → "servers.2".
+func joinIndex(base string, i int) string {
+	if base == "" {
+		return strconv.Itoa(i)
+	}
+	return base + "." + strconv.Itoa(i)
+}
+
 // marshalValue renders a value canonically for equality checks. JSON is
 // deterministic here (map keys sort), and every TOML value type marshals.
 func marshalValue(v any) string {
@@ -220,6 +233,89 @@ func marshalValue(v any) string {
 		return fmt.Sprintf("%v", v)
 	}
 	return string(data)
+}
+
+// valueEqual compares two decoded TOML values. Scalars — what a leaf almost
+// always is — compare directly, with no rendering; composites walk their
+// elements. Cross-kind pairs (int64 vs float64, a table vs a string) keep the
+// re-marshaled verdict they always had, so no document diffs differently for
+// the faster comparison. BurntSushi decodes only the types handled here:
+// bool, the signed integers, float64, string, time (RFC 3339 shapes), and
+// composites of those.
+func valueEqual(a, b any) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	switch av := a.(type) {
+	case bool:
+		bv, ok := b.(bool)
+		return ok && av == bv
+	case string:
+		bv, ok := b.(string)
+		return ok && av == bv
+	case int64:
+		switch bv := b.(type) {
+		case int64:
+			return av == bv
+		case float64:
+			return marshalValue(av) == marshalValue(bv) // int 1 and float 1.0 both render "1", as before
+		default:
+			return false
+		}
+	case float64:
+		switch bv := b.(type) {
+		case float64:
+			return av == bv
+		case int64:
+			return marshalValue(av) == marshalValue(bv)
+		default:
+			return false
+		}
+	case time.Time:
+		bv, ok := b.(time.Time)
+		return ok && av.Equal(bv)
+	case []map[string]any:
+		bv, ok := b.([]map[string]any)
+		if !ok || len(av) != len(bv) {
+			return false
+		}
+		for i := range av {
+			if !mapEqual(av[i], bv[i]) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		bv, ok := b.([]any)
+		if !ok || len(av) != len(bv) {
+			return false
+		}
+		for i := range av {
+			if !valueEqual(av[i], bv[i]) {
+				return false
+			}
+		}
+		return true
+	case map[string]any:
+		bv, ok := b.(map[string]any)
+		return ok && mapEqual(av, bv)
+	default:
+		return marshalValue(a) == marshalValue(b)
+	}
+}
+
+// mapEqual compares two decoded tables: same keys, same values.
+func mapEqual(a, b map[string]any) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, av := range a {
+		bv, ok := b[k]
+		if !ok || !valueEqual(av, bv) {
+			return false
+		}
+	}
+	return true
 }
 
 // compactValue renders a value for display, truncated to maxValueLen runes.
