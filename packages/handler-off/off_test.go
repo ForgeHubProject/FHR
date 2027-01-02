@@ -20,14 +20,41 @@ const quad = `OFF
 4 0 1 2 3
 `
 
+// primVertices reads a primitive's vertices out of its stream (or slices, for
+// a decoder that still fills them).
+func primVertices(p *scene.FlatPrim) ([]scene.Vertex, bool, bool, bool) {
+	var out []scene.Vertex
+	if p.Vertices != nil {
+		_ = p.Vertices.Each(func(v *scene.Vertex) { out = append(out, *v) })
+		n, u, c := p.Vertices.Attributes()
+		return out, n, u, c
+	}
+	var v scene.Vertex
+	for i := range p.Positions {
+		v.Position = p.Positions[i]
+		if p.Normals != nil {
+			v.Normal = p.Normals[i]
+		}
+		if p.UVs != nil {
+			v.UV = p.UVs[i]
+		}
+		if p.Colors != nil {
+			v.Color = p.Colors[i]
+		}
+		out = append(out, v)
+	}
+	return out, p.Normals != nil, p.UVs != nil, p.Colors != nil
+}
+
 func TestDecodeQuadFanTriangulates(t *testing.T) {
 	m, err := decode([]byte(quad))
 	if err != nil {
 		t.Fatal(err)
 	}
 	p := m.Roots[0].Prims[0]
-	if len(p.Positions) != 4 || len(p.Indices) != 6 || p.Kind != scene.KindTriangles {
-		t.Fatalf("got %d vertices, %d indices, kind %d", len(p.Positions), len(p.Indices), p.Kind)
+	verts, _, _, _ := primVertices(p)
+	if len(verts) != 4 || len(p.Indices) != 6 || p.Kind != scene.KindTriangles {
+		t.Fatalf("got %d vertices, %d indices, kind %d", len(verts), len(p.Indices), p.Kind)
 	}
 }
 
@@ -37,14 +64,22 @@ func TestColourVariantsAndFaceColour(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := m.Roots[0].Prims[0].Colors
-	if c[0] != [4]float64{1, 0, 0, 1} || c[2][3] < 0.5 || c[2][3] > 0.51 {
-		t.Fatalf("colours %v", c)
+	p := m.Roots[0].Prims[0]
+	verts, _, _, hasC := primVertices(p)
+	if !hasC {
+		t.Fatal("COFF must carry colours")
+	}
+	if verts[0].Color != [4]float64{1, 0, 0, 1} || verts[2].Color[3] < 0.5 || verts[2].Color[3] > 0.51 {
+		t.Fatalf("colours %v", verts)
 	}
 	// Float colours (0..1) are not rescaled.
 	m, err = decode([]byte("COFF\n1 0 0\n0 0 0 0.5 0.25 1.0 1.0\n"))
-	if err != nil || m.Roots[0].Prims[0].Colors[0] != [4]float64{0.5, 0.25, 1, 1} {
-		t.Fatalf("float colours: %v err=%v", m, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verts, _, _, _ = primVertices(m.Roots[0].Prims[0])
+	if verts[0].Color != [4]float64{0.5, 0.25, 1, 1} {
+		t.Fatalf("float colours: %v", verts)
 	}
 }
 
@@ -54,8 +89,9 @@ func TestFourDimensionalAndPointCloud(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := m.Roots[0].Prims[0]
-	if p.Kind != scene.KindPoints || p.Positions[1] != [3]float64{4, 5, 6} {
-		t.Fatalf("got kind %d positions %v", p.Kind, p.Positions)
+	verts, _, _, _ := primVertices(p)
+	if p.Kind != scene.KindPoints || verts[1].Position != [3]float64{4, 5, 6} {
+		t.Fatalf("got kind %d positions %v", p.Kind, verts)
 	}
 }
 
