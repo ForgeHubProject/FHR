@@ -47,6 +47,9 @@ func callFiles(h Handler, info Info, stdin io.Reader) (resp []byte, code int) {
 			f()
 		}
 	}()
+	// After the answer is written (deferred calls run last-in, first-out, so
+	// this before the inputs): a result may live in a scratch mapping.
+	defer releaseScratch()
 	for _, path := range r.Files {
 		b, done, err := readFile(path)
 		if err != nil {
