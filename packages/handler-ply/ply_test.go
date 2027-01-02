@@ -39,7 +39,7 @@ func TestDecodeASCIIQuad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := m.Roots[0].Prims[0]
+	p := slicesOf(t, m.Roots[0].Prims[0])
 	if len(p.Positions) != 4 || len(p.Indices) != 6 || p.Normals == nil || p.Colors == nil {
 		t.Fatalf("got %d vertices, %d indices, normals=%v colors=%v", len(p.Positions), len(p.Indices), p.Normals != nil, p.Colors != nil)
 	}
@@ -87,7 +87,7 @@ func TestBigEndianBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := m.Roots[0].Prims[0]; p.Positions[1] != [3]float64{1, 0, 0} || len(p.Indices) != 3 {
+	if p := slicesOf(t, m.Roots[0].Prims[0]); p.Positions[1] != [3]float64{1, 0, 0} || len(p.Indices) != 3 {
 		t.Fatalf("got %v %v", p.Positions, p.Indices)
 	}
 }
@@ -142,4 +142,29 @@ func TestMatchAndEmpty(t *testing.T) {
 	if err != nil || len(d.Changes) == 0 {
 		t.Fatalf("added file: %+v err=%v", d.Changes, err)
 	}
+}
+
+// slicesOf is p with its streamed vertices collected into slices, as the
+// decoder once returned them.
+func slicesOf(t *testing.T, p *scene.FlatPrim) *scene.FlatPrim {
+	t.Helper()
+	q := *p
+	normals, uvs, colors := p.Vertices.Attributes()
+	q.Vertices = nil
+	err := p.Vertices.Each(func(v *scene.Vertex) {
+		q.Positions = append(q.Positions, v.Position)
+		if normals {
+			q.Normals = append(q.Normals, v.Normal)
+		}
+		if uvs {
+			q.UVs = append(q.UVs, v.UV)
+		}
+		if colors {
+			q.Colors = append(q.Colors, v.Color)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &q
 }

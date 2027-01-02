@@ -83,6 +83,34 @@ func (t *tokens) count(what string) (int, error) {
 	return int(v), nil
 }
 
+type offVertices struct {
+	values            [][3]float64
+	normals           [][3]float64
+	uvs               [][2]float64
+	colors            [][4]float64
+	hasN, hasUV, hasC bool
+}
+
+func (v *offVertices) Len() int                       { return len(v.values) }
+func (v *offVertices) Attributes() (bool, bool, bool) { return v.hasN, v.hasUV, v.hasC }
+func (v *offVertices) Each(f func(*scene.Vertex)) error {
+	var out scene.Vertex
+	for i := range v.values {
+		out.Position = v.values[i]
+		if v.hasN {
+			out.Normal = v.normals[i]
+		}
+		if v.hasUV {
+			out.UV = v.uvs[i]
+		}
+		if v.hasC {
+			out.Color = v.colors[i]
+		}
+		f(&out)
+	}
+	return nil
+}
+
 func decode(blob []byte) (*scene.Model, error) {
 	t := newTokens(blob)
 	magic, ok := t.next()
@@ -132,7 +160,8 @@ func decode(blob []byte) (*scene.Model, error) {
 		return nil, fmt.Errorf("OFF counts (%d vertices, %d faces) exceed the file's size", nv, nf)
 	}
 
-	p := &scene.FlatPrim{MaterialIndex: -1, Kind: scene.KindTriangles}
+	vstream := &offVertices{hasN: hasN, hasUV: hasST, hasC: hasC}
+	p := &scene.FlatPrim{MaterialIndex: -1, Kind: scene.KindTriangles, Vertices: vstream}
 	var normals [][3]float64
 	var uvs [][2]float64
 	var colors [][4]float64
@@ -147,7 +176,7 @@ func decode(blob []byte) (*scene.Model, error) {
 				xyz[k] = v
 			}
 		}
-		p.Positions = append(p.Positions, xyz)
+		vstream.values = append(vstream.values, xyz)
 		if hasN {
 			var n [3]float64
 			for k := range n {
@@ -175,15 +204,18 @@ func decode(blob []byte) (*scene.Model, error) {
 			uvs = append(uvs, [2]float64{uv[0], 1 - uv[1]})
 		}
 	}
-	if hasN {
-		p.Normals = normals
+	if !hasN {
+		normals = nil
 	}
-	if hasC {
-		p.Colors = colors
+	if !hasC {
+		colors = nil
 	}
-	if hasST {
-		p.UVs = uvs
+	if !hasST {
+		uvs = nil
 	}
+	vstream.normals = normals
+	vstream.colors = colors
+	vstream.uvs = uvs
 
 	for i := 0; i < nf; i++ {
 		n, err := t.count("face vertex")
@@ -217,7 +249,7 @@ func decode(blob []byte) (*scene.Model, error) {
 	}
 	if len(p.Indices) == 0 { // vertices only: a point cloud
 		p.Kind = scene.KindPoints
-		for i := range p.Positions {
+		for i := 0; i < vstream.Len(); i++ {
 			p.Indices = append(p.Indices, uint32(i))
 		}
 	}

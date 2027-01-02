@@ -1,14 +1,15 @@
 package scene
 
 import (
+	"encoding/binary"
 	"fmt"
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/forgehubproject/fhr/packages/go/fhr"
 	"github.com/qmuntal/gltf"
-	"github.com/qmuntal/gltf/modeler"
 )
 
 // A Codec is a 3D format reduced to its two real jobs: reading its bytes into
@@ -105,9 +106,26 @@ func (h *CodecHandler) Merge(_, _, _ Blob) (Blob, *ConflictInfo, error) {
 	return nil, nil, fmt.Errorf("semantic merge is not supported for %s", h.c.ID)
 }
 
+// glbDocument is document for a result that is a GLB, refused before it is
+// built when its buffer alone is more than a GLB can hold: building the 4.7 GB
+// of a hundred-million-point scan only to find that out took half a minute.
+func (h *CodecHandler) glbDocument(blob Blob) (*gltf.Document, error) {
+	if len(blob) == 0 {
+		return h.document(blob)
+	}
+	m, err := h.c.Decode(blob)
+	if err != nil {
+		return nil, err
+	}
+	if n := bufferSize(m.Roots, 0); n > maxGLB {
+		return nil, fmt.Errorf("the model is %.1f GB as a GLB, over the 4.3 GB (4 GiB) a GLB can hold", float64(n)/1e9)
+	}
+	return m.Document()
+}
+
 // Import converts the file to a GLB, faithfully.
 func (h *CodecHandler) Import(blob Blob) (Blob, error) {
-	doc, err := h.document(blob)
+	doc, err := h.glbDocument(blob)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +137,7 @@ func (h *CodecHandler) PreviewMediaType() string { return fhr.MediaTypeGLB }
 
 // Preview is Import dressed with a viewable surface (DressForPreview).
 func (h *CodecHandler) Preview(blob Blob) (Blob, error) {
-	doc, err := h.document(blob)
+	doc, err := h.glbDocument(blob)
 	if err != nil {
 		return nil, err
 	}
@@ -144,6 +162,13 @@ func (h *CodecHandler) Export(glb Blob, format string) (Blob, error) {
 // the object is, in the object's order), a mesh per object with primitives,
 // and a material per distinct (name, colour). Deterministic — the same model
 // always yields the same document — which the diff's content signatures rely on.
+//
+// Every vertex is written straight into the document's one buffer, which is
+// sized exactly before anything is written and comes from fhr.Scratch, so a
+// model built from a multi-gigabyte file is held once, in pages the kernel can
+// put on disk. The layout is the one qmuntal/gltf's modeler writes (a view per
+// accessor, in the order position, indices, normal, texture coordinate,
+// colour), so documents are byte for byte what they were when it built them.
 func (m *Model) Document() (*gltf.Document, error) {
 	doc := &gltf.Document{
 		Asset:  gltf.Asset{Version: "2.0", Generator: "FHR"},
@@ -151,6 +176,9 @@ func (m *Model) Document() (*gltf.Document, error) {
 		Scenes: []*gltf.Scene{{}},
 	}
 	b := docBuilder{doc: doc, materials: map[string]int{}}
+	if n := bufferSize(m.Roots, 0); n > 0 {
+		b.data = fhr.Scratch(n)
+	}
 	for _, r := range m.Roots {
 		i, err := b.node(r)
 		if err != nil {
@@ -158,13 +186,47 @@ func (m *Model) Document() (*gltf.Document, error) {
 		}
 		doc.Scenes[0].Nodes = append(doc.Scenes[0].Nodes, i)
 	}
+	if b.off > 0 {
+		doc.Buffers = []*gltf.Buffer{{ByteLength: b.off, Data: b.data[:b.off]}}
+	}
 	return doc, nil
 }
 
 type docBuilder struct {
 	doc       *gltf.Document
 	materials map[string]int
+	data      []byte // the buffer, at its final size; off is how much is written
+	off       int
 }
+
+// bufferSize is the bytes the objects' primitives write, from size on: what
+// primitive writes, in the order node walks them.
+func bufferSize(objs []*Object, size int) int {
+	for _, o := range objs {
+		for _, p := range o.Prims {
+			n := p.vertexCount()
+			if n == 0 || len(p.Indices) == 0 {
+				continue
+			}
+			normals, uvs, colors := p.attributes()
+			size = pad4(size) + n*12
+			size = pad4(size) + len(p.Indices)*4
+			if normals {
+				size = pad4(size) + n*12
+			}
+			if uvs {
+				size = pad4(size) + n*8
+			}
+			if colors {
+				size = pad4(size) + n*16
+			}
+		}
+		size = bufferSize(o.Children, size)
+	}
+	return size
+}
+
+func pad4(n int) int { return (n + 3) &^ 3 }
 
 func (b *docBuilder) node(o *Object) (int, error) {
 	idx := len(b.doc.Nodes)
@@ -204,11 +266,11 @@ func (b *docBuilder) node(o *Object) (int, error) {
 }
 
 func (b *docBuilder) primitive(p *FlatPrim) (*gltf.Primitive, error) {
-	n := len(p.Positions)
+	n := p.vertexCount()
 	if n == 0 || len(p.Indices) == 0 {
 		return nil, nil
 	}
-	if (p.Normals != nil && len(p.Normals) != n) || (p.UVs != nil && len(p.UVs) != n) || (p.Colors != nil && len(p.Colors) != n) {
+	if p.Vertices == nil && ((p.Normals != nil && len(p.Normals) != n) || (p.UVs != nil && len(p.UVs) != n) || (p.Colors != nil && len(p.Colors) != n)) {
 		return nil, fmt.Errorf("attribute counts disagree with positions")
 	}
 	for _, i := range p.Indices {
@@ -223,41 +285,123 @@ func (b *docBuilder) primitive(p *FlatPrim) (*gltf.Primitive, error) {
 	case KindPoints:
 		mode = gltf.PrimitivePoints
 	}
-	pos := make([][3]float32, n)
-	for i, v := range p.Positions {
-		pos[i] = [3]float32{float32(v[0]), float32(v[1]), float32(v[2])}
+	normals, uvs, colors := p.attributes()
+	posAcc, pos := b.view(gltf.TargetArrayBuffer, gltf.ComponentFloat, gltf.AccessorVec3, n)
+	idxAcc, idx := b.view(gltf.TargetElementArrayBuffer, gltf.ComponentUint, gltf.AccessorScalar, len(p.Indices))
+	for k, i := range p.Indices {
+		binary.LittleEndian.PutUint32(idx[k*4:], i)
 	}
 	gp := &gltf.Primitive{
 		Mode:       mode,
-		Attributes: gltf.PrimitiveAttributes{gltf.POSITION: modeler.WritePosition(b.doc, pos)},
-		Indices:    gltf.Index(modeler.WriteIndices(b.doc, p.Indices)),
+		Attributes: gltf.PrimitiveAttributes{gltf.POSITION: posAcc},
+		Indices:    gltf.Index(idxAcc),
 	}
-	if p.Normals != nil {
-		ns := make([][3]float32, n)
-		for i, v := range p.Normals {
-			u := unit3(v)
-			ns[i] = [3]float32{float32(u[0]), float32(u[1]), float32(u[2])}
+	var nrm, uv, col []byte
+	if normals {
+		gp.Attributes[gltf.NORMAL], nrm = b.view(gltf.TargetArrayBuffer, gltf.ComponentFloat, gltf.AccessorVec3, n)
+	}
+	if uvs {
+		gp.Attributes[gltf.TEXCOORD_0], uv = b.view(gltf.TargetArrayBuffer, gltf.ComponentFloat, gltf.AccessorVec2, n)
+	}
+	if colors {
+		gp.Attributes[gltf.COLOR_0], col = b.view(gltf.TargetArrayBuffer, gltf.ComponentFloat, gltf.AccessorVec4, n)
+	}
+
+	w := vertexWriter{pos: pos, nrm: nrm, uv: uv, col: col,
+		lo: [3]float64{math.MaxFloat64, math.MaxFloat64, math.MaxFloat64},
+		hi: [3]float64{-math.MaxFloat64, -math.MaxFloat64, -math.MaxFloat64}}
+	if p.Vertices != nil {
+		i := 0
+		err := p.Vertices.Each(func(v *Vertex) {
+			if i < n {
+				w.put(i, v)
+			}
+			i++
+		})
+		if err != nil {
+			return nil, err
 		}
-		gp.Attributes[gltf.NORMAL] = modeler.WriteNormal(b.doc, ns)
-	}
-	if p.UVs != nil {
-		uv := make([][2]float32, n)
-		for i, v := range p.UVs {
-			uv[i] = [2]float32{float32(v[0]), float32(v[1])}
+		if i != n {
+			return nil, fmt.Errorf("the vertex stream gave %d vertices of the %d it stated", i, n)
 		}
-		gp.Attributes[gltf.TEXCOORD_0] = modeler.WriteTextureCoord(b.doc, uv)
-	}
-	if p.Colors != nil {
-		cs := make([][4]float32, n)
-		for i, v := range p.Colors {
-			cs[i] = [4]float32{float32(v[0]), float32(v[1]), float32(v[2]), float32(v[3])}
+	} else {
+		var v Vertex
+		for i, position := range p.Positions {
+			v.Position = position
+			if normals {
+				v.Normal = p.Normals[i]
+			}
+			if uvs {
+				v.UV = p.UVs[i]
+			}
+			if colors {
+				v.Color = p.Colors[i]
+			}
+			w.put(i, &v)
 		}
-		gp.Attributes[gltf.COLOR_0] = modeler.WriteColor(b.doc, cs)
 	}
+	lo, hi := w.lo, w.hi
+	b.doc.Accessors[posAcc].Min, b.doc.Accessors[posAcc].Max = lo[:], hi[:]
 	if p.Material != "" || p.BaseColor != nil {
 		gp.Material = gltf.Index(b.material(p))
 	}
 	return gp, nil
+}
+
+// vertexWriter writes vertices into a primitive's views as modeler wrote them
+// from float32 copies: positions as they are, normals made unit length first,
+// and POSITION's bounds (lo, hi) over the float32 values. A view that is nil
+// is an attribute the primitive does not have.
+type vertexWriter struct {
+	pos, nrm, uv, col []byte
+	lo, hi            [3]float64
+}
+
+func (w *vertexWriter) put(i int, v *Vertex) {
+	le := binary.LittleEndian
+	for k := range 3 {
+		f := float32(v.Position[k])
+		le.PutUint32(w.pos[i*12+k*4:], math.Float32bits(f))
+		x := float64(f)
+		w.lo[k], w.hi[k] = math.Min(w.lo[k], x), math.Max(w.hi[k], x)
+	}
+	if w.nrm != nil {
+		u := unit3(v.Normal)
+		for k := range 3 {
+			le.PutUint32(w.nrm[i*12+k*4:], math.Float32bits(float32(u[k])))
+		}
+	}
+	if w.uv != nil {
+		for k := range 2 {
+			le.PutUint32(w.uv[i*8+k*4:], math.Float32bits(float32(v.UV[k])))
+		}
+	}
+	if w.col != nil {
+		for k := range 4 {
+			le.PutUint32(w.col[i*16+k*4:], math.Float32bits(float32(v.Color[k])))
+		}
+	}
+}
+
+// view appends a buffer view of count elements and its accessor, as
+// modeler.WriteAccessor does, and returns the accessor's index and the view's
+// bytes to fill.
+func (b *docBuilder) view(target gltf.Target, c gltf.ComponentType, a gltf.AccessorType, count int) (int, []byte) {
+	start := pad4(b.off)
+	size := count * gltf.SizeOfElement(c, a)
+	if start+size > len(b.data) { // never, when bufferSize is right; safe if not
+		b.data = append(b.data[:b.off], make([]byte, start+size-b.off)...)
+	}
+	clear(b.data[b.off:start])
+	b.off = start + size
+	b.doc.BufferViews = append(b.doc.BufferViews, &gltf.BufferView{ByteLength: size, ByteOffset: start, Target: target})
+	b.doc.Accessors = append(b.doc.Accessors, &gltf.Accessor{
+		BufferView:    gltf.Index(len(b.doc.BufferViews) - 1),
+		ComponentType: c,
+		Type:          a,
+		Count:         count,
+	})
+	return len(b.doc.Accessors) - 1, b.data[start:b.off]
 }
 
 // material returns the index of the material for p, adding it on first use.
