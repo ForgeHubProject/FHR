@@ -7,6 +7,10 @@
 // leaves a banner saying what the reviewer is *not* seeing:
 //
 //   real model + diff paint                       ← the point of #44
+//   real model, sampled to the point budget       a point cloud over the draw
+//                                                 budget (#156): every k-th
+//                                                 point, both sides, banner
+//                                                 names the ratio
 //   real model, untextured                          external/undecodable textures,
 //                                                   KTX2 whose transcoder couldn't run
 //   real model, no ghost/blink                      base missing, refused or > cap
@@ -37,7 +41,8 @@ import { fetchBlobBytes } from "./gltf-load.js";
 import { DecoderUnavailable, loadModel, type DecoderSource } from "./model-load.js";
 import { preflightGltf, unreadablePreflight, type Preflight } from "./gltf-preflight.js";
 import { createBanners, textureFailureMessage, type BannerList } from "./banner.js";
-import { allowGhostBase, ghostBaseSkippedMessage } from "./limits.js";
+import { allowGhostBase, ghostBaseSkippedMessage, pointPlan, pointsSampledMessage } from "./limits.js";
+import { countPoints, samplePoints } from "./point-sample.js";
 import { emptyKeys, selectionKeys, type SelectionKeys } from "./selection-keys.js";
 import { entityPath } from "./change-path.js";
 import {
@@ -176,7 +181,22 @@ export async function mount3d(
     return withCleanup(mountOutline(host, headDoc, props, theme, banners));
   }
 
-  const base = await loadBase(props, banners, decoders);
+  // The point-cloud draw budget (#156). A scan preview can be any size under the
+  // 4 GiB a GLB can state, and #156 measured what a reviewer's machine survives:
+  // 16 M points drew on integrated graphics with the browser peaking at 3.4 GB.
+  // A preview with more points than that is thinned to every k-th point — one
+  // stride for the whole view, head AND previous version, so an unchanged region
+  // is the same points on both sides — and the banner names the ratio, the way
+  // every other rung of this ladder says what the reviewer is not seeing.
+  // Applied here, before the overlay builds: its ghost clones and the blink
+  // reuse these geometries, so thinning once thins every view of the model.
+  const plan = pointPlan(countPoints(head.gltf.scene));
+  if (plan.stride > 1) {
+    banners.add(pointsSampledMessage(plan.stride));
+    samplePoints(head.gltf.scene, plan);
+  }
+
+  const base = await loadBase(props, banners, decoders, plan.stride);
   const changes = nodeChanges(props.diff);
   const meshes = meshChanges(props.diff);
   const materials = materialChanges(props.diff);
@@ -479,8 +499,20 @@ function sessionStore(): PreferenceStore | null {
  * Load the previous version, for the ghost underlay, the removed-geometry ghosts
  * and the A/B blink. Every way this can fail is a banner and a null, never a
  * failed mount: the diff painted on the current model is the part that matters.
+ *
+ * `stride` is the head view's sampling stride (#156): the previous version is
+ * drawn beside — and, for the blink, instead of — the sampled head model, so it
+ * is sampled the same way. One stride for both sides is what keeps an unchanged
+ * region showing the same points wherever it appears, and keeps vertex i of a
+ * base mesh meaning the same point as vertex i of its head counterpart, which
+ * the heatmap's per-vertex measurements are indexed on.
  */
-async function loadBase(props: MountProps, banners: BannerList, decoders: DecoderSource): Promise<LoadedSide | null> {
+async function loadBase(
+  props: MountProps,
+  banners: BannerList,
+  decoders: DecoderSource,
+  stride = 1,
+): Promise<LoadedSide | null> {
   const baseRef = props.blobs?.base;
   const headRef = props.blobs?.head;
   // "view" mode is a single snapshot, and a host may pass the same blob twice.
@@ -511,6 +543,7 @@ async function loadBase(props: MountProps, banners: BannerList, decoders: Decode
     // The previous version is drawn as a ghost, so its textures' notes would
     // only repeat the current version's; a missing decoder still says so.
     const { gltf } = await loadModel(bytes, preflight, decoders);
+    if (stride > 1) samplePoints(gltf.scene, { stride, kept: 0, total: 0 });
     return { gltf, index: buildNameIndex(doc) };
   } catch (err) {
     banners.add(baseUnavailable(err instanceof DecoderUnavailable ? "its Draco decoder couldn't be loaded" : errText(err)));
