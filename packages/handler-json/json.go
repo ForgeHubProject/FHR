@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -181,7 +182,7 @@ func (d *differ) walk(path string, a, b any, depth int) {
 			Before: compact(a), After: compact(b),
 		})
 	default:
-		// Same-type scalars — compare by re-marshaled equality.
+		// Same-type scalars — compare directly (numbers by their exact text).
 		if !jsonEqual(a, b) {
 			d.record(DiffChange{
 				Path: pathOrRoot(path), Kind: Modified,
@@ -194,14 +195,15 @@ func (d *differ) walk(path string, a, b any, depth int) {
 // walkObject diffs two objects over the union of their keys, in sorted order
 // so output is deterministic.
 func (d *differ) walkObject(path string, a, b map[string]any, depth int) {
-	seen := make(map[string]struct{}, len(a)+len(b))
+	// The union of the two key sets: a's keys, plus b's keys a lacks — no
+	// second map keyed like the objects themselves (#144).
 	ordered := make([]string, 0, len(a)+len(b))
-	for _, m := range []map[string]any{a, b} {
-		for k := range m {
-			if _, dup := seen[k]; !dup {
-				seen[k] = struct{}{}
-				ordered = append(ordered, k)
-			}
+	for k := range a {
+		ordered = append(ordered, k)
+	}
+	for k := range b {
+		if _, ok := a[k]; !ok {
+			ordered = append(ordered, k)
 		}
 	}
 	sort.Strings(ordered)
@@ -270,7 +272,12 @@ func joinKey(path, key string) string {
 
 // joinIndex extends a key path with an array index: "servers" + 2 → "servers[2]".
 func joinIndex(path string, i int) string {
-	return fmt.Sprintf("%s[%d]", path, i)
+	// Small arrays are most arrays; fmt.Sprintf spent more here than the walk
+	// around it on documents with tens of thousands of elements (#144).
+	if path == "" {
+		return strconv.Itoa(i)
+	}
+	return path + "[" + strconv.Itoa(i) + "]"
 }
 
 // pathOrRoot names the document root "$" when a change lands on an empty path.
@@ -301,15 +308,56 @@ func typeName(v any) string {
 	}
 }
 
-// jsonEqual compares two decoded values by re-marshaled equality. Marshal sorts
-// object keys, so key order never causes a false difference.
+// jsonEqual compares two decoded values. Scalars and the containers the walk
+// recurses into compare without rendering — the json.Marshal round this used
+// for every leaf was a fifth of a large array diff's time (#144) — and only a
+// same-type composite pair not covered below falls back to canonical text
+// (marshal sorts object keys, so key order never causes a false difference).
 func jsonEqual(a, b any) bool {
-	ab, aerr := json.Marshal(a)
-	bb, berr := json.Marshal(b)
-	if aerr != nil || berr != nil {
-		return false
+	if a == nil || b == nil {
+		return a == nil && b == nil
 	}
-	return bytes.Equal(ab, bb)
+	switch av := a.(type) {
+	case bool:
+		bv, ok := b.(bool)
+		return ok && av == bv
+	case json.Number:
+		bv, ok := b.(json.Number)
+		return ok && av == bv // the exact text as written
+	case string:
+		bv, ok := b.(string)
+		return ok && av == bv
+	case map[string]any:
+		bv, ok := b.(map[string]any)
+		if !ok || len(av) != len(bv) {
+			return false
+		}
+		for k, v := range av {
+			bw, ok := bv[k]
+			if !ok || !jsonEqual(v, bw) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		bv, ok := b.([]any)
+		if !ok || len(av) != len(bv) {
+			return false
+		}
+		for i := range av {
+			if !jsonEqual(av[i], bv[i]) {
+				return false
+			}
+		}
+		return true
+	default:
+		ab, aerr := json.Marshal(a)
+		bb, berr := json.Marshal(b)
+		if aerr != nil || berr != nil {
+			return false
+		}
+		return bytes.Equal(ab, bb)
+	}
 }
 
 // compact renders a value as compact JSON, truncated to maxValueChars with an

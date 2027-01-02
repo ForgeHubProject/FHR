@@ -23,6 +23,7 @@ import (
 	"io"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -43,8 +44,13 @@ const maxChanges = 1000
 // is built by a token walk so any well-formed SVG round-trips losslessly
 // enough to diff.
 type element struct {
-	tag      string
-	attrs    map[string]string
+	tag   string
+	attrs map[string]string
+	// textBuf accumulates CharData tokens while parsing (nil for an element
+	// with no text yet); text holds it trimmed once the parse is done. The
+	// buffer rather than a running `text +=` is what keeps a text node split
+	// across n tokens from costing a copy of everything so far per token.
+	textBuf  strings.Builder
 	text     string
 	children []*element
 }
@@ -97,7 +103,7 @@ func parseSVG(blob Blob) (*element, error) {
 		case xml.CharData:
 			if len(stack) > 0 {
 				cur := stack[len(stack)-1]
-				cur.text += string(t)
+				cur.textBuf.Write(t)
 			}
 			// Comments, processing instructions, and directives carry no
 			// semantic weight for a v0 tree diff — skipped.
@@ -106,14 +112,21 @@ func parseSVG(blob Blob) (*element, error) {
 	if root == nil {
 		return nil, fmt.Errorf("parsing SVG XML: no root element")
 	}
-	trimText(root)
+	finalizeText(root)
 	return root, nil
 }
 
-func trimText(el *element) {
-	el.text = strings.TrimSpace(el.text)
+// finalizeText moves each element's accumulated text buffer into its text
+// field, trimmed, walking the tree depth-first. It replaces the per-token
+// `text +=` that used to live in the parse loop: a text node split across n
+// CharData tokens (encoding/xml chunks at 4096 bytes, and every inter-element
+// newline is its own token) cost a full copy of the text so far per token,
+// which is quadratic in the file and was the #144 memory blowup.
+func finalizeText(el *element) {
+	el.text = strings.TrimSpace(el.textBuf.String())
+	el.textBuf = strings.Builder{}
 	for _, c := range el.children {
-		trimText(c)
+		finalizeText(c)
 	}
 }
 
@@ -123,12 +136,12 @@ func trimText(el *element) {
 // so keys stay unique within one parent.
 func childKeys(el *element) []string {
 	keys := make([]string, len(el.children))
-	tagCount := make(map[string]int)
-	seen := make(map[string]bool)
+	tagCount := make(map[string]int, len(el.children))
+	seen := make(map[string]bool, len(el.children))
 	for i, c := range el.children {
 		idx := tagCount[c.tag]
 		tagCount[c.tag]++
-		key := fmt.Sprintf("%s[%d]", c.tag, idx)
+		key := c.tag + "[" + strconv.Itoa(idx) + "]"
 		if id := c.attrs["id"]; id != "" && !seen["#"+id] {
 			key = "#" + id
 		}
@@ -224,16 +237,16 @@ func (d *differ) removedChange(el *element, path, key string) (DiffChange, bool)
 // removed / changed, by name) and trimmed text content.
 func (d *differ) attrAndTextChanges(a, b *element) []DiffChange {
 	var kids []DiffChange
-	names := make(map[string]bool, len(a.attrs)+len(b.attrs))
+	// The union of the two attribute-name sets: a's names, plus b's names a
+	// lacks — no second map keyed like the attributes themselves (#144).
+	union := make([]string, 0, len(a.attrs)+len(b.attrs))
 	for name := range a.attrs {
-		names[name] = true
+		union = append(union, name)
 	}
 	for name := range b.attrs {
-		names[name] = true
-	}
-	union := make([]string, 0, len(names))
-	for name := range names {
-		union = append(union, name)
+		if _, ok := a.attrs[name]; !ok {
+			union = append(union, name)
+		}
 	}
 	sort.Strings(union)
 	for _, name := range union {
